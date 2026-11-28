@@ -31,6 +31,29 @@ pub struct Questions {
 }
 
 impl Questions {
+    pub(crate) fn reconcile(
+        pending: &mut std::collections::HashMap<huggler::RequestId, Entity<Self>>,
+        runtime: &Arc<Huggler>,
+        thread: &huggler::ConversationDetail,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        pending.retain(|id, _| thread.questions.iter().any(|question| question.id == *id));
+        for question in &thread.questions {
+            pending.entry(question.id.clone()).or_insert_with(|| {
+                cx.new(|cx| {
+                    Self::new(
+                        runtime.clone(),
+                        thread.id.clone(),
+                        question.clone(),
+                        window,
+                        cx,
+                    )
+                })
+            });
+        }
+    }
+
     pub fn new(
         runtime: Arc<Huggler>,
         thread: ThreadId,

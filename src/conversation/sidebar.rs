@@ -180,19 +180,34 @@ impl Desktop {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll();
+        let side_chats_needing_attention: HashSet<_> = self
+            .threads
+            .iter()
+            .filter(|thread| side_chat::needs_attention(thread))
+            .filter_map(|thread| side_chat::side_chat_parent(&thread.id))
+            .collect();
         let mut grouped: HashMap<Section, Vec<_>> = HashMap::new();
         for thread in &self.threads {
+            if side_chat::is_side_chat(&thread.id) {
+                continue;
+            }
             // Opening a conversation and queuing its first message publish
             // separate updates. Skip the transient row without a run.
             if thread.status.is_none() && self.pending_first_messages.contains(&thread.id) {
                 continue;
             }
             let stashed = self.stash.contains(&thread.id);
-            let (section, status) = activity(thread, stashed);
+            let side_attention = side_chats_needing_attention.contains(thread.id.0.as_str());
+            let (section, status) =
+                if side_attention && !thread.needs_approval && !thread.needs_answer {
+                    (Section::Attention, "Side chat needs input")
+                } else {
+                    activity(thread, stashed)
+                };
             grouped
                 .entry(section)
                 .or_default()
-                .push((thread, status, stashed));
+                .push((thread, status, stashed, side_attention));
         }
         for section in [
             Section::Attention,
@@ -224,7 +239,7 @@ impl Desktop {
                         || Some(&thread.id) == selected,
                 )
             };
-            let fully_expanded = rows.iter().all(|(thread, _, _)| visible(thread));
+            let fully_expanded = rows.iter().all(|(thread, _, _, _)| visible(thread));
             let header = Button::new(SharedString::from(format!("toggle-{title}")))
                 .w_full()
                 .small()
@@ -269,9 +284,16 @@ impl Desktop {
                 .child(control!(format!("section/{title}/{count}"), header))
                 .children(
                     rows.into_iter()
-                        .filter(|(thread, _, _)| visible(thread))
-                        .map(|(thread, status, stashed)| {
-                            self.sidebar_row(thread, section, status, stashed, width, cx)
+                        .filter(|(thread, _, _, _)| visible(thread))
+                        .map(|(thread, status, stashed, side_attention)| {
+                            self.sidebar_row(
+                                thread,
+                                (section, status),
+                                stashed,
+                                side_attention,
+                                width,
+                                cx,
+                            )
                         }),
                 );
             list = list.child(group);
@@ -282,9 +304,9 @@ impl Desktop {
     fn sidebar_row(
         &self,
         thread: &ConversationSummary,
-        section: Section,
-        status: &'static str,
+        (section, status): (Section, &'static str),
         stashed: bool,
+        side_attention: bool,
         width: f32,
         cx: &Context<Self>,
     ) -> Div {
@@ -292,8 +314,11 @@ impl Desktop {
         let selected =
             self.local_workspace_visible() && self.current.as_ref().is_some_and(|t| t.id == id);
         let attention = section == Section::Attention;
-        let can_stash =
-            !thread.settled && !stashed && !thread.needs_approval && !thread.needs_answer;
+        let can_stash = !thread.settled
+            && !stashed
+            && !thread.needs_approval
+            && !thread.needs_answer
+            && !side_attention;
         // Button measures its custom label at its intrinsic width. Bound it to the
         // space inside the sidebar and row padding so long names get an ellipsis.
         let content = v_flex()
@@ -321,6 +346,7 @@ impl Desktop {
         let enabled = settled
             || (!thread.needs_approval
                 && !thread.needs_answer
+                && !side_attention
                 && !thread.active_children
                 && thread.status.is_none_or(RunStatus::terminal));
         let stash_action = if stashed { "Unstash" } else { "Stash" };
@@ -404,6 +430,9 @@ impl Desktop {
                         return;
                     }
                     let result = view.select(id.clone(), window, cx);
+                    if result.is_ok() && status == "Side chat needs input" {
+                        view.reveal_side_chat(&id, window, cx);
+                    }
                     view.report(result, cx);
                 })),
         )
