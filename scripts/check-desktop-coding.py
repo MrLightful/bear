@@ -198,13 +198,13 @@ def check(binary):
             {"click": "Changes tab"}, {"see": f"Changed/{name}"}, {"click": "Send"},
             {"see": "Working/Implementation/Running"}, {"see": "Stop thread"}, {"absent": "Queue message"},
             {"click": "Message"}, {"type": "Review the staged result."}, {"see": "Queue message"},
-            {"key": "enter"}, {"see": "1 queued message"},
+            {"key": "enter"}, {"see": "Queued"},
             {"in_lower_half": "section/Working/1"}, {"see": "Working/Implementation/Running"},
             {"click": "thread/Review"}, {"absent": "thread/Implementation"}, {"click": "section/Working/1"},
             {"see": "Working/Implementation/Running"}, {"click": "section/Working/1"}, {"absent": "thread/Implementation"},
             {"click": "section/Working/1"}, {"click": "thread/Implementation"},
             {"see": "writing/Waiting for your instruction."}, {"click": "Stop thread"},
-            {"see": "1 queued message · paused"}, {"see": "Needs attention/Implementation/Queue paused"},
+            {"see": "Queue paused"}, {"see": "Needs attention/Implementation/Queue paused"},
         ], env)
         assert git("show", f":{name}") == "staged change"
         assert (checkout / name).read_text() == "later edit\n"

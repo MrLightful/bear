@@ -9,6 +9,7 @@ mod mcp_status;
 mod models;
 mod project_actions;
 mod projects;
+mod queue;
 mod sidebar;
 mod stash;
 mod suggestions;
@@ -99,6 +100,7 @@ struct Workspace {
     documents: DocumentTabs,
     traces: traces::Traces,
     draft: Entity<InputState>,
+    queue: queue::MessageQueue,
     attachments: Attachments,
     errors: Vec<ConversationError>,
     questions: HashMap<huggler::RequestId, Entity<Questions>>,
@@ -589,7 +591,12 @@ impl Desktop {
             self.watch_pull_request(cx);
             return Ok(());
         }
-        let snapshot = self.runtime.detail(&id, None, "", 32)?;
+        let snapshot = self.workspaces.get_mut(&id).unwrap().queue.read_detail(
+            &self.runtime,
+            &id,
+            None,
+            cx,
+        )?;
         let mut cursor = snapshot.history.sequence;
         self.file_preview = None;
         self.command_log = None;
@@ -620,7 +627,7 @@ impl Desktop {
                     let old = view.current.as_ref()?;
                     let foreground = old.foreground_run.as_ref().map(|r| r.id.clone());
                     let latest = old.latest_run.as_ref().map(|r| (r.id.clone(), r.status));
-                    let result = change.and_then(|_| view.refresh());
+                    let result = change.and_then(|_| view.refresh(cx));
                     if let Err(error) = result {
                         view.report(Err(error), cx);
                         return None;
@@ -754,6 +761,7 @@ impl Desktop {
                     documents: DocumentTabs::default(),
                     traces: traces::Traces::default(),
                     draft,
+                    queue: queue::MessageQueue::default(),
                     attachments: Attachments::default(),
                     errors: Vec::new(),
                     questions: HashMap::new(),
@@ -766,12 +774,13 @@ impl Desktop {
         Ok(())
     }
 
-    fn refresh(&mut self) -> huggler::Result<()> {
+    fn refresh(&mut self, cx: &mut Context<Self>) -> huggler::Result<()> {
         if let Some(old) = &self.current {
-            let thread = match self.runtime.detail(&old.id, self.before.as_ref(), "", 32) {
+            let queue = &mut self.workspaces.get_mut(&old.id).unwrap().queue;
+            let thread = match queue.read_detail(&self.runtime, &old.id, self.before.as_ref(), cx) {
                 Err(huggler::Error::HistoryChanged) => {
                     self.before = None;
-                    self.runtime.detail(&old.id, None, "", 32)?
+                    queue.read_detail(&self.runtime, &old.id, None, cx)?
                 }
                 result => result?,
             };
@@ -1322,7 +1331,7 @@ impl Desktop {
             .take();
         self.prompt
             .update(cx, |input, cx| input.set_value("", window, cx));
-        self.refresh()
+        self.refresh(cx)
     }
 
     fn watch_steering(
@@ -1921,6 +1930,12 @@ impl Desktop {
             .when(fresh, |column| {
                 column.child(heading("What should we build?").text_xl().mx_4().mb_3())
             })
+            .when(workspace.queue.has_expired_draft(), |column| {
+                column.child(self.expired_queue_edit(&thread.id, cx))
+            })
+            .when(!workspace.queue.is_empty(), |column| {
+                column.child(self.message_queue(thread, window, cx))
+            })
             .child(
                 Self::composer_surface(cx)
                     .on_drop(cx.listener(Self::drop_attachments))
@@ -1946,38 +1961,6 @@ impl Desktop {
                     )
                     .child(message_input)
                     .children(self.attachment_list(attachments, cx))
-                    .when(thread.queued_count > 0, |composer| {
-                        let count = thread.queued_count;
-                        let noun = if count == 1 { "message" } else { "messages" };
-                        let summary = if thread.queue_held {
-                            format!("{count} queued {noun} · paused")
-                        } else {
-                            format!("{count} queued {noun}")
-                        };
-                        composer.child(
-                            h_flex()
-                                .gap_2()
-                                .child(control!(summary.clone(), div().text_sm().child(summary)))
-                                .when(thread.queue_held, |row| {
-                                    let thread = thread.id.clone();
-                                    row.child(control!(
-                                        "Resume queue",
-                                        Button::new("resume-queue").label("Resume queue").on_click(
-                                            cx.listener(move |v, _, _, cx| {
-                                                let result = v
-                                                    .runtime
-                                                    .resume_queue(
-                                                        CommandId(Uuid::new_v4().to_string()),
-                                                        thread.clone(),
-                                                    )
-                                                    .map(|_| ());
-                                                v.report(result, cx);
-                                            })
-                                        )
-                                    ))
-                                }),
-                        )
-                    })
                     .child(
                         h_flex()
                             .flex_wrap()

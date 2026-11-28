@@ -637,7 +637,7 @@ impl Desktop {
                     thread_id: thread.id.clone(),
                     action: Action::SetModelSelection { model, options },
                 })
-                .and_then(|_| self.refresh());
+                .and_then(|_| self.refresh(cx));
             self.report(result, cx);
         } else {
             self.launch_provider = Some(self.launch_provider(cx));
