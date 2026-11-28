@@ -167,7 +167,7 @@ impl Desktop {
                             let result = view
                                 .runtime
                                 .respond_to_permission(&thread, &run, &request, option.clone())
-                                .and_then(|_| view.refresh());
+                                .and_then(|_| view.refresh(cx));
                             view.report(result, cx);
                         })),
                 )
@@ -325,10 +325,12 @@ impl Desktop {
             .foreground_run
             .as_ref()
             .filter(|_| self.before.is_none());
+        let workspace = &self.workspaces[&thread.id];
+        let hidden_run = |run: &RunId| workspace.queue.hides_run(thread, run);
         let run_error = foreground
             .or(thread.latest_run.as_ref().filter(|_| self.before.is_none()))
+            .filter(|run| !hidden_run(&run.id))
             .and_then(|run| run.error.as_deref().map(|error| (&run.id, error)));
-        let workspace = &self.workspaces[&thread.id];
         let errors = workspace.errors.iter().enumerate();
         let error_row = |(index, error): (usize, &ConversationError), cx: &App| {
             conversation_error_response(&error.message, cx)
@@ -407,7 +409,7 @@ impl Desktop {
         }
         if self.before.is_none() {
             for activity in &thread.activity {
-                if shown.insert(&activity.run_id) {
+                if !hidden_run(&activity.run_id) && shown.insert(&activity.run_id) {
                     tail.push(self.activity_rows(thread, activity, response_width, window, cx));
                 }
             }
@@ -497,7 +499,7 @@ impl Desktop {
 
     fn page_history(&mut self, before: Option<HistoryCursor>, cx: &mut Context<Self>) {
         self.before = before;
-        let result = self.refresh();
+        let result = self.refresh(cx);
         if self.before.is_none() {
             self.history_scroll.scroll_to_bottom();
         } else {

@@ -88,7 +88,7 @@ def workspace_steps(shot, checkout):
         {"click": "activity/2 tool calls"}, {"click": "Command 1 output"}, {"contains": "command-output/"},
         *shot("command-output", "Command 1 output"), {"click": "Command 1 output"},
         {"click": "Message"}, {"type": "Review the result."}, {"click": "Queue message"},
-        *shot("running-queue", "1 queued message"), {"click": "Dismiss questions"},
+        *shot("running-queue", "Queued"), {"click": "Dismiss questions"},
         {"see": "Codex/reply Review the result."},
         *send_message("callbacks"), *shot("permission", "permission/allow_once"),
         {"click": "Stop thread"}, {"see": "status/Interrupted"},

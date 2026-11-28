@@ -25,15 +25,31 @@ def check_general(executable, state, env):
         {"resize": [1120, 740]},
         {"click": "Message"}, {"type": question_prompt}, {"key": "cmd-enter"}, {"see": "Dismiss questions"},
         {"click": "Message"}, {"type": "Queued follow-up"}, {"click": "Queue message"},
-        {"see": "1 queued message"}, {"click": "Dismiss questions"},
-        {"see": "Codex/reply Queued follow-up"}, {"absent": notification},
+        {"above": ["Queued/Queued follow-up", "Message"]}, {"absent": "You/Queued follow-up"},
+        {"click": "Queued"}, {"absent": "Queued/Queued follow-up"}, {"click": "Queued"},
+        {"click": "Edit queued/Queued follow-up"}, {"click": "Queued message text"},
+        {"key": "cmd-a"}, {"type": "Edited follow-up"}, {"click": "Save queued message"},
+        {"click": "Message"}, {"type": "Send this first"}, {"click": "Queue message"},
+        {"above": ["Queued/Edited follow-up", "Queued/Send this first"]},
+        {"drag_y": ["Drag queued/Send this first", -36]},
+        {"above": ["Queued/Send this first", "Queued/Edited follow-up"]},
+        {"click": "Message"}, {"type": "Delete this follow-up"}, {"click": "Queue message"},
+        {"click": "Delete queued/Delete this follow-up"}, {"absent": "Queued/Delete this follow-up"},
+        {"absent": "You/Delete this follow-up"},
+        {"click": "Edit queued/Edited follow-up"}, {"click": "Queued message text"},
+        {"key": "cmd-a"}, {"type": "Recover this unsaved draft"},
+        {"click": "Queued"}, {"absent": "Queued message text"}, {"click": "Queued"},
+        {"click": "Dismiss questions"},
+        {"above": ["Codex/reply Send this first", "Codex/reply Edited follow-up"]},
+        {"click": "Copy message"}, {"clipboard_text": "Recover this unsaved draft"},
+        {"absent": notification},
         *general, {"click": "Steer"}, {"click": "Agent notifications"}, {"click": "Keep awake while agents run"},
         {"click": "Back to Settings"}, {"click": "Back to workspace"},
         {"click": "Message"}, {"type": question_prompt}, {"key": "cmd-enter"}, {"see": "Dismiss questions"},
         {"click": "Message"}, {"type": "Steered follow-up"}, {"click": "Send follow-up"},
-        {"see": "You/Steered follow-up"}, {"absent": "1 queued message"},
+        {"see": "You/Steered follow-up"}, {"absent": "Queued"},
         {"click": "Message"}, {"type": "Steered by shortcut"}, {"key": "cmd-enter"},
-        {"see": "You/Steered by shortcut"}, {"absent": "1 queued message"},
+        {"see": "You/Steered by shortcut"}, {"absent": "Queued"},
         {"click": "Dismiss questions"}, {"see": notification},
     ], env)
     prefs = state / "preferences.json"
@@ -44,11 +60,15 @@ def check_general(executable, state, env):
     with sqlite3.connect(state / "huggler.sqlite3") as db:
         messages = db.execute("SELECT text, run_id FROM message WHERE role='user' ORDER BY rowid").fetchall()
         assert [text for text, _ in messages] == [
-            "Shortcut check\nSecond line", question_prompt, "Queued follow-up", question_prompt,
+            "Shortcut check\nSecond line", question_prompt, "Edited follow-up", "Send this first",
+            "Delete this follow-up", question_prompt,
             "Steered follow-up", "Steered by shortcut",
         ]
         assert messages[1][1] != messages[2][1]
-        assert messages[3][1] == messages[4][1] == messages[5][1]
+        assert messages[5][1] == messages[6][1] == messages[7][1]
+        assert db.execute("SELECT status, started_at_ms FROM run WHERE id=?", (messages[4][1],)).fetchone() == (
+            "interrupted", None,
+        )
     run_window(executable, state, [
         {"absent": notification},
         {"click": "Message"}, {"type": "After relaunch"}, {"key": "enter"}, {"type": "Second line"},
