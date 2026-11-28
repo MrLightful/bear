@@ -153,7 +153,7 @@ fn append_rows(
 }
 
 impl Render for FileTree {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let message: SharedString = match &self.rows {
             None => "Reading files…".into(),
             Some(Err(error)) => format!("Could not read workspace files. {error}").into(),
@@ -177,12 +177,17 @@ impl Render for FileTree {
                 .px_1()
                 .with_sizing_behavior(ListSizingBehavior::Auto)
                 .track_scroll(self.scroll.clone());
-                return div()
-                    .size_full()
-                    .relative()
-                    .child(list)
-                    .vertical_scrollbar(&self.scroll)
-                    .into_any_element();
+                return crate::ui::keyboard_scroll_viewport(
+                    "files-viewport",
+                    &self.scroll,
+                    window,
+                    cx,
+                )
+                .size_full()
+                .relative()
+                .child(list)
+                .vertical_scrollbar(&self.scroll)
+                .into_any_element();
             }
         };
         control!(&message, hint(message.clone(), cx).px_3().py_2()).into_any_element()
@@ -299,7 +304,7 @@ impl Row {
 
 fn row_action(id: &'static str, icon: IconName) -> Button {
     Button::new(id)
-        .with_size(px(18.))
+        .with_size(px(24.))
         .ghost()
         .icon(icon)
         .opacity(0.)

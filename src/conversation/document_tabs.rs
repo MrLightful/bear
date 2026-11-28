@@ -908,6 +908,7 @@ impl DocumentTab {
                 control!(
                     format!("Close {_key}"),
                     tab_icon_button("close", IconName::Close.path(), px(12.), cx)
+                        .tooltip("Close document")
                         .size(px(24.))
                         .p_0()
                         .on_click(cx.listener(move |view, _, window, cx| {

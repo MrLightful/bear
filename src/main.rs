@@ -199,6 +199,7 @@ fn main() -> Result<()> {
                 MenuItem::action("Create", NewConversation),
                 MenuItem::action("Create with Setup…", NewConversationWithSetup),
                 MenuItem::action("Settings…", OpenSettings),
+                MenuItem::action("Focus Message", FocusMessage),
                 MenuItem::separator(),
                 MenuItem::action("Quit Bear", Quit),
             ],

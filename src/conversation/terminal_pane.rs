@@ -169,7 +169,8 @@ impl Desktop {
         &self,
         thread: &ConversationDetail,
         max_height: f32,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Div {
         let thread = &thread.id;
         let pane = &self.workspaces[thread].terminal;
@@ -275,6 +276,7 @@ impl Desktop {
                     )
                     .children(self.terminal_action_picker(thread, cx))
             });
+        let resize_thread = thread.clone();
         let drag = ResizeTerminal(thread.clone());
         v_flex()
             .w_full()
@@ -282,12 +284,33 @@ impl Desktop {
             .child(if open {
                 control!(
                     "Resize terminal",
-                    div()
-                        .id("resize-terminal")
+                    crate::ui::resize_handle("resize-terminal", window, cx)
                         .h(px(RESIZE_HANDLE))
                         .w_full()
                         .flex_shrink_0()
                         .cursor_row_resize()
+                        .tooltip(|window, cx| {
+                            gpui_component::tooltip::Tooltip::new(
+                                "Resize terminal with the Up and Down arrow keys",
+                            )
+                            .build(window, cx)
+                        })
+                        .on_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
+                            if event.keystroke.modifiers.modified() {
+                                return;
+                            }
+                            let delta = match event.keystroke.key.as_str() {
+                                "up" => 16.,
+                                "down" => -16.,
+                                _ => return,
+                            };
+                            if let Some(workspace) = view.workspaces.get_mut(&resize_thread) {
+                                workspace.terminal.height =
+                                    Some((height + delta).clamp(MIN_HEIGHT, max_height));
+                                cx.stop_propagation();
+                                cx.notify();
+                            }
+                        }))
                         .occlude()
                         .border_b_1()
                         .border_color(cx.theme().sidebar_border)

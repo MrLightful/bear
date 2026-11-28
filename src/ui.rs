@@ -49,41 +49,88 @@ pub(crate) fn control_text_size() -> Rems {
     rems(0.8125)
 }
 
+pub(crate) fn resize_handle(id: &'static str, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    let focus = window
+        .use_keyed_state(id, cx, |_, cx| {
+            cx.focus_handle().tab_index(0).tab_stop(true)
+        })
+        .read(cx)
+        .clone();
+    let ring = cx.theme().ring;
+    div()
+        .id(id)
+        .track_focus(&focus)
+        .focus(move |style| style.bg(ring))
+        // Preserve the editor or terminal focus while dragging.
+        .capture_any_mouse_down(|event, window, _| {
+            if event.button == MouseButton::Left {
+                window.prevent_default();
+            }
+        })
+        .on_click(move |_, window, _| focus.focus(window))
+}
+
 pub(crate) fn keyboard_scroll_viewport(
     id: impl Into<ElementId>,
     scroll: &UniformListScrollHandle,
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
+    keyboard_scroll_target(id, &scroll.0.borrow().base_handle, window, cx)
+}
+
+pub(crate) fn keyboard_scroll_area(
+    id: impl Into<ElementId>,
+    scroll: &ScrollHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    keyboard_scroll_target(id, scroll, window, cx).track_scroll(scroll)
+}
+
+fn keyboard_scroll_target(
+    id: impl Into<ElementId>,
+    scroll: &ScrollHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
     let id = id.into();
     let focus = window
-        .use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle())
+        .use_keyed_state(id.clone(), cx, |_, cx| {
+            cx.focus_handle().tab_index(0).tab_stop(true)
+        })
         .read(cx)
         .clone();
-    let scroll = scroll.0.borrow().base_handle.clone();
+    let scroll = scroll.clone();
     let ring = cx.theme().ring;
     div()
         .id(id)
         .track_focus(&focus)
-        .tab_stop(true)
         .border_1()
         .border_color(transparent_black())
         .focus(move |style| style.border_color(ring))
         .on_key_down(move |event, window, cx| {
-            if event.keystroke.modifiers.modified() || scroll.max_offset().height <= px(0.) {
+            if !focus.is_focused(window)
+                || event.keystroke.modifiers.modified()
+                || scroll.max_offset().height <= px(0.)
+            {
                 return;
             }
             let offset = scroll.offset();
             let page = scroll.bounds().size.height;
             let y = match event.keystroke.key.as_str() {
+                "up" => offset.y + px(32.),
+                "down" => offset.y - px(32.),
                 "pageup" => offset.y + page,
                 "pagedown" => offset.y - page,
                 "home" => px(0.),
                 "end" => -scroll.max_offset().height,
                 _ => return,
             };
-            window.focus(&focus);
-            scroll.set_offset(point(offset.x, y));
+            scroll.set_offset(point(
+                offset.x,
+                y.clamp(-scroll.max_offset().height, px(0.)),
+            ));
             window.refresh();
             cx.stop_propagation();
         })

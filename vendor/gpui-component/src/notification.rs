@@ -270,7 +270,7 @@ impl Styled for Notification {
 impl Render for Notification {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = self.content_builder.clone().map(|builder| builder(self, window, cx));
-        let action = self.action_builder.clone().map(|builder| builder(self, window, cx).small().mr_3p5());
+        let action = self.action_builder.clone().map(|builder| builder(self, window, cx).small());
 
         let closing = self.closing;
         let icon = match self.type_ {
@@ -281,7 +281,6 @@ impl Render for Notification {
 
         h_flex()
             .id("notification")
-            .group("")
             .occlude()
             .relative()
             .w_112()
@@ -322,19 +321,12 @@ impl Render for Notification {
                 }))
             })
             .child(
-                h_flex()
-                    .absolute()
-                    .top_3p5()
-                    .right_3p5()
-                    .invisible()
-                    .group_hover("", |this| this.visible())
-                    .child(
-                        Button::new("close")
-                            .icon(IconName::Close)
-                            .ghost()
-                            .xsmall()
-                            .on_click(cx.listener(|this, _, window, cx| this.dismiss(window, cx))),
-                    ),
+                Button::new("close")
+                    .icon(IconName::Close)
+                    .ghost()
+                    .small()
+                    .tooltip("Dismiss notification")
+                    .on_click(cx.listener(|this, _, window, cx| this.dismiss(window, cx))),
             )
             .with_animation(
                 ElementId::NamedInteger("slide-down".into(), closing as u64),

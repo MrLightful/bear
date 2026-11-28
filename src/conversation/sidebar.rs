@@ -84,14 +84,39 @@ impl SidebarEdge {
         self,
         name: &'static str,
         width: f32,
+        max_width: f32,
         narrow: bool,
-        cx: &Context<Desktop>,
+        window: &mut Window,
+        cx: &mut Context<Desktop>,
     ) -> Div {
-        let handle = div()
-            .id(name)
+        let handle = crate::ui::resize_handle(name, window, cx)
             .size_full()
             .occlude()
             .cursor_col_resize()
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(format!(
+                    "{name} with the Left and Right arrow keys"
+                ))
+                .build(window, cx)
+            })
+            .on_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.modifiers.modified() {
+                    return;
+                }
+                let delta = match event.keystroke.key.as_str() {
+                    "left" => -16.,
+                    "right" => 16.,
+                    _ => return,
+                };
+                match self {
+                    Self::Left => view.navigation.width = (width + delta).clamp(160., max_width),
+                    Self::Right => {
+                        view.right_sidebar.width = (width - delta).clamp(160., max_width);
+                    }
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }))
             .hover(|style| style.bg(cx.theme().border))
             .on_drag(self, |_, _, _, cx| cx.new(|_| EmptyView));
         control!(name, handle)
@@ -174,9 +199,19 @@ fn activity(thread: &ConversationSummary, stashed: bool) -> (Section, &'static s
 }
 
 impl Desktop {
-    pub(super) fn conversation_sidebar(&self, width: f32, cx: &Context<Self>) -> Stateful<Div> {
-        let mut list = v_flex()
-            .id("threads")
+    pub(super) fn conversation_sidebar(
+        &self,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let scroll = window
+            .use_keyed_state("threads-scroll", cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
+        let mut list = crate::ui::keyboard_scroll_area("threads", &scroll, window, cx)
+            .flex()
+            .flex_col()
             .flex_1()
             .min_h_0()
             .overflow_y_scroll();

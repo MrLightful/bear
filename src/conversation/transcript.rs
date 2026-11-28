@@ -249,9 +249,10 @@ impl Desktop {
         (width - px(24.)).clamp(px(0.), px(800.))
     }
 
-    fn history_viewport() -> Stateful<Div> {
-        v_flex()
-            .id("history")
+    fn history_viewport(viewport: Stateful<Div>) -> Stateful<Div> {
+        viewport
+            .flex()
+            .flex_col()
             .size_full()
             .items_center()
             .pt_4()
@@ -271,9 +272,11 @@ impl Desktop {
         };
         let width = Self::transcript_width(width);
         v_flex().flex_1().min_h_0().child(
-            Self::history_viewport().child(v_flex().w(width).px(GUTTER).flex_shrink_0().child(
-                launch_workspace::worktree_setup(stage, Some(&progress.title), cx),
-            )),
+            Self::history_viewport(div().id("history")).child(
+                v_flex().w(width).px(GUTTER).flex_shrink_0().child(
+                    launch_workspace::worktree_setup(stage, Some(&progress.title), cx),
+                ),
+            ),
         )
     }
 
@@ -288,7 +291,12 @@ impl Desktop {
             .runtime
             .output()
             .provider_label(thread.provider_instance.as_str());
-        let mut history = Self::history_viewport().track_scroll(&self.history_scroll);
+        let mut history = Self::history_viewport(crate::ui::keyboard_scroll_area(
+            "history",
+            &self.history_scroll,
+            window,
+            cx,
+        ));
         let pager = h_flex()
             .w(width)
             .mx_auto()
