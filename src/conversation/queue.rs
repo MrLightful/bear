@@ -501,7 +501,8 @@ impl Desktop {
                     Button::new("edit-queued-message")
                         .ghost()
                         .xsmall()
-                        .label("Edit")
+                        .icon(Icon::default().path("icons/pencil.svg"))
+                        .tooltip("Edit queued message")
                         .disabled(queue.editing.is_some())
                         .on_click(cx.listener(move |view, _, window, cx| {
                             match view.runtime.read_message_body(&edit_thread, &edit_message) {
@@ -535,7 +536,7 @@ impl Desktop {
                     Button::new("delete-queued-message")
                         .ghost()
                         .xsmall()
-                        .icon(IconName::Close)
+                        .icon(Icon::default().path("icons/trash.svg"))
                         .tooltip("Delete queued message")
                         .on_click(cx.listener(move |view, _, _, cx| {
                             view.queue_action(

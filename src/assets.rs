@@ -54,6 +54,14 @@ const CUSTOM_ASSETS: &[(&str, &[u8])] = &[
     ("icons/pin.svg", include_bytes!("../assets/icons/pin.svg")),
     ("icons/play.svg", include_bytes!("../assets/icons/play.svg")),
     (
+        "icons/trash.svg",
+        include_bytes!("../assets/icons/trash.svg"),
+    ),
+    (
+        "icons/pencil.svg",
+        include_bytes!("../assets/icons/pencil.svg"),
+    ),
+    (
         "icons/provider-refresh.svg",
         include_bytes!("../assets/icons/provider-refresh.svg"),
     ),
