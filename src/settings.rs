@@ -17,7 +17,7 @@ pub(crate) use setup::default_executable;
 
 use crate::conversation::ProviderCatalog;
 use crate::paths::StoragePaths;
-use crate::ui::{choice, heading, hint, label, section_title};
+use crate::ui::{choice, heading, hint, keyboard_scroll_area, label, section_title};
 use advanced::{RuntimeFields, RuntimePreferences};
 use anyhow::{Context as _, Result, ensure};
 pub(crate) use general::{FollowUp, SendShortcut};
@@ -764,7 +764,12 @@ fn settings_column() -> Div {
 }
 
 impl Settings {
-    pub(super) fn panel(&self, navigation_toggle: Div, cx: &Context<Self>) -> Div {
+    pub(super) fn panel(
+        &self,
+        navigation_toggle: Div,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let content = match self.page {
             Page::Overview => Self::overview(cx),
             Page::General => self.general(cx),
@@ -780,6 +785,14 @@ impl Settings {
             Page::Providers => self.provider_scroll_id(),
             _ => SharedString::from(self.page.title()),
         };
+        let scroll = window
+            .use_keyed_state(
+                (ElementId::from("settings-scroll"), scroll_id.clone()),
+                cx,
+                |_, _| ScrollHandle::new(),
+            )
+            .read(cx)
+            .clone();
         let body = settings_column().py_4().gap_3().child(content).when_some(
             self.error.clone(),
             |panel, error| {
@@ -825,8 +838,7 @@ impl Settings {
                 page.child(self.provider_selector(cx))
             })
             .child(
-                div()
-                    .id(scroll_id)
+                keyboard_scroll_area(scroll_id, &scroll, window, cx)
                     .min_h_0()
                     .flex_1()
                     .overflow_y_scroll()

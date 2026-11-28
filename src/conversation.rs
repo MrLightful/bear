@@ -2305,7 +2305,7 @@ impl Render for Desktop {
                                     );
                                     sidebar
                                 })
-                                .child(self.conversation_sidebar(left_width, cx)),
+                                .child(self.conversation_sidebar(left_width, window, cx)),
                         ),
                 )
             })
@@ -2328,7 +2328,7 @@ impl Render for Desktop {
                     .child(if self.show_settings {
                         let toggle = self.navigation_toggle(navigation_open, cx);
                         self.settings
-                            .update(cx, |settings, cx| settings.panel(toggle, cx))
+                            .update(cx, |settings, cx| settings.panel(toggle, window, cx))
                             .into_any_element()
                     } else if self.backlog.open {
                         self.backlog_page(navigation_open, conversation_width, cx)
@@ -2371,7 +2371,9 @@ impl Render for Desktop {
                 layout.child(SidebarEdge::Left.handle(
                     "Resize conversations",
                     left_width,
+                    left_max,
                     narrow,
+                    window,
                     cx,
                 ))
             })
@@ -2415,6 +2417,7 @@ impl Render for Desktop {
                                         let panel = panel.child(self.terminal_pane(
                                             thread,
                                             terminal_max_height,
+                                            window,
                                             cx,
                                         ));
                                         panel
@@ -2432,7 +2435,14 @@ impl Render for Desktop {
                         WorkspaceTab::Traces => "Resize traces",
                         WorkspaceTab::SideChat => "Resize side chat",
                     };
-                    layout.child(SidebarEdge::Right.handle(resize, right_width, narrow, cx))
+                    layout.child(SidebarEdge::Right.handle(
+                        resize,
+                        right_width,
+                        right_max,
+                        narrow,
+                        window,
+                        cx,
+                    ))
                 },
             )
             .on_drag_move(
