@@ -58,6 +58,10 @@ def assemble(bundle, executable, package, identifier, features):
     build = subprocess.check_output(["vtool", "-show-build", executable], text=True)
     minimum = re.search(r"^\s*minos (\S+)$", build, re.MULTILINE)
     if not minimum:
+        minimum = re.search(
+            r"^\s*cmd LC_VERSION_MIN_MACOSX\n\s*cmdsize \d+\n\s*version (\S+)$", build, re.MULTILINE
+        )
+    if not minimum:
         raise ValueError("Unable to read deployment target from the executable")
     write_notices(ROOT, contents / "Resources", triple, features)
     info = {

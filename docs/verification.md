@@ -95,4 +95,14 @@ python3 scripts/check-desktop-release.py target/distribution
 
 The checker creates the app ZIP, verifies the bundle signature and launches the extracted app with a fresh home and a system-only PATH. The 0.0.1 check ran on an Apple Silicon development Mac. Qualification on a separate clean Mac, the macOS deployment floor and Gatekeeper assessment of a notarized download remain open. [Production checker](../scripts/check-desktop-release.py) · [0.0.1 qualification](https://github.com/MrLightful/huggler/blob/ef2ffe78541842fe3b13d7468e8fd330b0e674d4/docs/stage-7.md)
 
-Run **Release candidates** from the GitHub Actions tab to download the ad-hoc signed macOS app ZIP. The macOS job uses `--package-only`. Run the command above in a macOS GUI session to also verify launch, database creation, and quit. [Release candidates workflow](../.github/workflows/release-candidates.yml)
+Open a **CI** run or run **Release candidates** from the GitHub Actions tab. Download the artifact for your platform and architecture from the run summary. Each archive includes the executable and its license notices.
+
+| Platform | Architectures | Archive contents |
+| --- | --- | --- |
+| macOS | Apple Silicon, Intel | Ad-hoc signed `Bear.app` in a ZIP |
+| Linux | x64, Arm64 | `bear` in a tar.gz built on Ubuntu 24.04 |
+| Windows | x64, Arm64 | `bear.exe` in a ZIP |
+
+The Linux executable links against system libraries. On Ubuntu 24.04, install `libfreetype6`, `libxcb1`, `libxkbcommon0`, and `libxkbcommon-x11-0` if they are missing.
+
+Linux and Windows artifacts are build candidates. Desktop qualification runs on macOS. The macOS packaging job uses `--package-only`. Run the command above in a macOS GUI session to also verify launch, database creation, and quit. [Release candidates workflow](../.github/workflows/release-candidates.yml)
