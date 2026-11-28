@@ -8,6 +8,13 @@ use gpui_component::{
 use huggler::ProviderSkill;
 use std::{collections::HashSet, path::Path};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Composer {
+    Starter,
+    Main,
+    SideChat,
+}
+
 const LIMIT: usize = 6;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -382,6 +389,12 @@ impl Desktop {
         if !self.composer_is_active(input) {
             return;
         }
+        if *input == self.prompt && side_chat::command_prompt(&input.read(cx).value()).is_some() {
+            if self.suggestions.menu.take().is_some() {
+                cx.notify();
+            }
+            return;
+        }
         let Some(trigger) = Self::trigger(input, window, cx) else {
             self.suggestions.dismissed = None;
             if self.suggestions.menu.take().is_some() {
@@ -528,35 +541,44 @@ impl Desktop {
 
     fn submit_composer(
         &mut self,
+        composer: Composer,
         input: &Entity<InputState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if *input == self.starter {
-            if !input.read(cx).value().trim().is_empty()
-                || !self.starter_attachments.is_empty(&input.read(cx).value())
-            {
-                self.launch(window, cx);
+        match composer {
+            Composer::Starter => {
+                let text = input.read(cx).value();
+                if !text.trim().is_empty() || !self.starter_attachments.is_empty(&text) {
+                    self.launch(window, cx);
+                }
             }
-        } else {
-            let result = self.send(window, cx);
-            self.report(result, cx);
+            Composer::Main => {
+                let result = self.send(window, cx);
+                self.report(result, cx);
+            }
+            Composer::SideChat => self.submit_side_chat(window, cx),
         }
     }
 
     pub(super) fn message_input(
         &self,
-        _name: &'static str,
+        composer: Composer,
         input: &Entity<InputState>,
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
+        let _name = match composer {
+            Composer::Starter => "First message",
+            Composer::Main => "Message",
+            Composer::SideChat => "Side chat message",
+        };
         let shortcut = self.settings.read(cx).preferences().send_shortcut;
         let mut key_context = KeyContext::parse(COMPOSER_CONTEXT).expect("composer key context");
         if shortcut == SendShortcut::CommandEnter {
             key_context.add("command_to_send");
         }
-        let mut field = div()
+        let field = div()
             .key_context(key_context)
             .relative()
             .capture_action({
@@ -564,7 +586,8 @@ impl Desktop {
                 cx.listener(move |view, action: &Enter, window, cx| {
                     if action.secondary
                         || !input.focus_handle(cx).is_focused(window)
-                        || view.accept_suggestion(&input, None, window, cx)
+                        || (composer != Composer::SideChat
+                            && view.accept_suggestion(&input, None, window, cx))
                     {
                         return;
                     }
@@ -574,7 +597,7 @@ impl Desktop {
                         })
                     {
                         cx.stop_propagation();
-                        view.submit_composer(&input, window, cx);
+                        view.submit_composer(composer, &input, window, cx);
                     }
                 })
             })
@@ -587,10 +610,14 @@ impl Desktop {
                         })
                     {
                         cx.stop_propagation();
-                        view.submit_composer(&input, window, cx);
+                        view.submit_composer(composer, &input, window, cx);
                     }
                 })
-            })
+            });
+        if composer == Composer::SideChat {
+            return field.child(control!(_name, Input::new(input).appearance(false)));
+        }
+        let mut field = field
             .capture_action({
                 let input = input.clone();
                 cx.listener(move |view, _: &gpui_component::input::Paste, window, cx| {

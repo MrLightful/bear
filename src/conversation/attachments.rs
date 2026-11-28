@@ -230,6 +230,17 @@ impl Attachments {
         self.active(text).next().is_none()
     }
 
+    pub(super) fn side_chat_references(&self, text: &str) -> Option<String> {
+        let mut caption = text.to_owned();
+        let mut references = Vec::new();
+        for (range, _) in self.references(text).into_iter().rev() {
+            references.push(text[range.clone()].to_owned());
+            caption.replace_range(range, "");
+        }
+        references.reverse();
+        (side_chat::command_prompt(&caption) == Some("")).then(|| references.join(" "))
+    }
+
     pub(super) fn title(&self, text: &str) -> String {
         let mut plain = text.to_owned();
         for file in &self.files {

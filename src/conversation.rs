@@ -10,6 +10,7 @@ mod models;
 mod project_actions;
 mod projects;
 mod queue;
+mod side_chat;
 mod sidebar;
 mod stash;
 mod suggestions;
@@ -101,6 +102,7 @@ struct Workspace {
     traces: traces::Traces,
     draft: Entity<InputState>,
     queue: queue::MessageQueue,
+    side_chat: Option<side_chat::SideChat>,
     attachments: Attachments,
     errors: Vec<ConversationError>,
     questions: HashMap<huggler::RequestId, Entity<Questions>>,
@@ -122,6 +124,7 @@ enum WorkspaceTab {
     AllFiles,
     Changes,
     Traces,
+    SideChat,
 }
 
 impl WorkspaceTab {
@@ -130,6 +133,7 @@ impl WorkspaceTab {
             Self::AllFiles => "All files",
             Self::Changes => "Changes",
             Self::Traces => "Traces",
+            Self::SideChat => "Side chat",
         }
     }
 
@@ -137,7 +141,7 @@ impl WorkspaceTab {
         match self {
             Self::AllFiles => workspace.files.update(cx, |tree, cx| tree.refresh(cx)),
             Self::Changes => workspace.changes.update(cx, |panel, cx| panel.refresh(cx)),
-            Self::Traces => {}
+            Self::Traces | Self::SideChat => {}
         }
     }
 }
@@ -175,6 +179,7 @@ pub struct Desktop {
     checkout_unavailable: bool,
     before: Option<HistoryCursor>,
     subscription: Option<Task<()>>,
+    side_chat_updates: Option<Task<()>>,
     command_log: Option<CommandLog>,
     expanded_activity: HashSet<(RunId, Option<String>)>,
     turn_clock: Option<Entity<TurnClock>>,
@@ -326,6 +331,7 @@ impl Desktop {
             checkout_unavailable: false,
             before: None,
             subscription: None,
+            side_chat_updates: None,
             command_log: None,
             expanded_activity: HashSet::new(),
             turn_clock: None,
@@ -510,11 +516,14 @@ impl Desktop {
         let list = self.runtime.conversation_list()?;
         self.threads = list.threads;
         let saved = fs::read_to_string(&self.selection_file).ok();
-        let selected = self
+        let mut threads = self
             .threads
             .iter()
+            .filter(|t| !side_chat::is_side_chat(&t.id));
+        let selected = threads
+            .clone()
             .find(|t| Some(&t.id.0) == saved.as_ref())
-            .or_else(|| self.threads.iter().find(|t| !self.stash.contains(&t.id)));
+            .or_else(|| threads.find(|t| !self.stash.contains(&t.id)));
         if let Some(thread) = selected {
             self.select(thread.id.clone(), window, cx)?;
         } else {
@@ -608,6 +617,12 @@ impl Desktop {
         self.model_picker = None;
         self.launch_workspace.close_picker();
         self.current = Some(snapshot);
+        self.side_chat_updates = None;
+        self.restore_side_chat(&id, window, cx);
+        if self.workspace_tab == WorkspaceTab::SideChat && self.workspaces[&id].side_chat.is_none()
+        {
+            self.workspace_tab = WorkspaceTab::Changes;
+        }
         self.refresh_traces(None);
         self.pull_request = None;
         self.watch_pull_request(cx);
@@ -762,6 +777,7 @@ impl Desktop {
                     traces: traces::Traces::default(),
                     draft,
                     queue: queue::MessageQueue::default(),
+                    side_chat: None,
                     attachments: Attachments::default(),
                     errors: Vec::new(),
                     questions: HashMap::new(),
@@ -955,6 +971,7 @@ impl Desktop {
             return;
         }
         self.subscription = None;
+        self.side_chat_updates = None;
         self.command_log = None;
         self.current = None;
         self.pull_request_watch = None;
@@ -1299,6 +1316,21 @@ impl Desktop {
         if text.trim().is_empty() && attachments.is_empty(&text) {
             return Ok(());
         }
+        if let Some(prompt) = side_chat::command_prompt(&text) {
+            if attachments.is_empty(&text) {
+                self.open_side_chat(prompt, window, cx);
+            } else if let Some(references) = attachments.side_chat_references(&text) {
+                let parent = thread.id.clone();
+                self.reveal_side_chat(&parent, window, cx);
+                self.prompt
+                    .update(cx, |input, cx| input.set_value(references, window, cx));
+            } else {
+                return Err(huggler::Error::Invalid(
+                    "Side chat accepts text only. Send /side on its own to keep the attachments in the main chat.".into(),
+                ));
+            }
+            return Ok(());
+        }
         if thread.foreground_run.is_none() && thread.queued_count == 0 {
             let root = &self.workspaces[&thread.id].root;
             self.checkout_unavailable = !root.is_dir();
@@ -1458,6 +1490,8 @@ impl Desktop {
                     (WorkspaceTab::Changes, false) => "Show changes",
                     (WorkspaceTab::Traces, true) => "Hide traces",
                     (WorkspaceTab::Traces, false) => "Show traces",
+                    (WorkspaceTab::SideChat, true) => "Hide side chat",
+                    (WorkspaceTab::SideChat, false) => "Show side chat",
                 };
                 header.child(self.project_actions(cx)).child(control!(
                     action,
@@ -1468,6 +1502,9 @@ impl Desktop {
                         .selected(right_open)
                         .tooltip(action)
                         .on_click(cx.listener(move |view, _, _window, cx| {
+                            if right_open && view.side_chat_focused(_window, cx) {
+                                view.focus_workspace(_window, cx);
+                            }
                             #[cfg(target_os = "macos")]
                             if right_open
                                 && let Some(thread) = &view.current
@@ -1489,41 +1526,73 @@ impl Desktop {
     }
 
     fn workspace_tabs(&self, width: f32, cx: &Context<Self>) -> Div {
-        h_flex().flex_shrink_0().h_10().px_1().gap_0p5().children(
-            [
-                WorkspaceTab::AllFiles,
-                WorkspaceTab::Changes,
-                WorkspaceTab::Traces,
-            ]
-            .map(|tab| {
-                let label = tab.label();
-                control!(
-                    format!("{label} tab"),
-                    Button::new(label)
-                        .label(label)
-                        .ghost()
-                        .small()
-                        .px_1p5()
-                        .when(width < 190., |button| button.xsmall().h_6().px_0p5())
-                        .selected(self.workspace_tab == tab)
-                        .when(self.workspace_tab == tab, |button| {
-                            button
-                                .bg(cx.theme().sidebar_accent)
-                                .text_color(cx.theme().sidebar_accent_foreground)
-                        })
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.workspace_tab = tab;
-                            if let Some(thread) = &view.current {
-                                tab.refresh(&view.workspaces[&thread.id], cx);
-                            }
-                            if tab == WorkspaceTab::Traces {
-                                view.refresh_trace_list();
-                            }
-                            cx.notify();
-                        }))
-                )
-            }),
-        )
+        h_flex()
+            .flex_shrink_0()
+            .min_h(px(40.))
+            .flex_wrap()
+            .py_1()
+            .px_1()
+            .gap_0p5()
+            .children(
+                [
+                    WorkspaceTab::AllFiles,
+                    WorkspaceTab::Changes,
+                    WorkspaceTab::Traces,
+                    WorkspaceTab::SideChat,
+                ]
+                .into_iter()
+                .filter(|tab| {
+                    *tab != WorkspaceTab::SideChat
+                        || self
+                            .current
+                            .as_ref()
+                            .is_some_and(|thread| self.workspaces[&thread.id].side_chat.is_some())
+                })
+                .map(|tab| {
+                    let label = tab.label();
+                    let needs_attention = tab == WorkspaceTab::SideChat
+                        && self.current.as_ref().is_some_and(|thread| {
+                            let id = side_chat::thread_id(&thread.id);
+                            self.threads.iter().any(|summary| {
+                                summary.id == id && side_chat::needs_attention(summary)
+                            })
+                        });
+                    control!(
+                        format!("{label} tab"),
+                        Button::new(label)
+                            .label(label)
+                            .when(needs_attention, |button| button
+                                .icon(IconName::TriangleAlert)
+                                .tooltip("Side chat needs input"))
+                            .ghost()
+                            .small()
+                            .px_1p5()
+                            .when(width < 190., |button| button.xsmall().h_6().px_0p5())
+                            .selected(self.workspace_tab == tab)
+                            .when(self.workspace_tab == tab, |button| {
+                                button
+                                    .bg(cx.theme().sidebar_accent)
+                                    .text_color(cx.theme().sidebar_accent_foreground)
+                            })
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.workspace_tab = tab;
+                                if let Some(thread) = &view.current {
+                                    let workspace = &view.workspaces[&thread.id];
+                                    tab.refresh(workspace, cx);
+                                    if tab == WorkspaceTab::SideChat
+                                        && let Some(side) = &workspace.side_chat
+                                    {
+                                        side.draft.focus_handle(cx).focus(window);
+                                    }
+                                }
+                                if tab == WorkspaceTab::Traces {
+                                    view.refresh_trace_list();
+                                }
+                                cx.notify();
+                            }))
+                    )
+                }),
+            )
     }
 
     fn send_controls(
@@ -1546,6 +1615,20 @@ impl Desktop {
             .px_0()
             .rounded(px(999.))
             .child(Icon::new(IconName::ArrowUp).with_size(px(16.)))
+            .tooltip(tooltip)
+    }
+
+    fn stop_icon(id: &'static str, tooltip: &'static str, cx: &App) -> Button {
+        Button::new(id)
+            .size_8()
+            .px_0()
+            .rounded(px(999.))
+            .child(
+                div()
+                    .size_3()
+                    .rounded_sm()
+                    .bg(cx.theme().secondary_foreground),
+            )
             .tooltip(tooltip)
     }
 
@@ -1585,7 +1668,12 @@ impl Desktop {
             );
             let composer = Self::composer_surface(cx)
                 .w_full()
-                .child(self.message_input("First message", &self.starter, window, cx))
+                .child(self.message_input(
+                    suggestions::Composer::Starter,
+                    &self.starter,
+                    window,
+                    cx,
+                ))
                 .children(self.attachment_list(&self.starter_attachments, cx))
                 .child(
                     h_flex()
@@ -1803,7 +1891,8 @@ impl Desktop {
             Some(status) => Some(format!("{status:?}")),
             None => Some("Ready".to_owned()),
         };
-        let message_input = self.message_input("Message", &self.prompt, window, cx);
+        let message_input =
+            self.message_input(suggestions::Composer::Main, &self.prompt, window, cx);
         // Qualification checks observe conversation state without rendering a status label.
         #[cfg(all(feature = "qualification", target_os = "macos"))]
         let message_input = match status {
@@ -1817,24 +1906,15 @@ impl Desktop {
             let id = thread.id.clone();
             control!(
                 "Stop thread",
-                Button::new("stop-turn")
-                    .size_8()
-                    .px_0()
-                    .rounded(px(999.))
-                    .child(
-                        div()
-                            .size_3()
-                            .rounded_sm()
-                            .bg(cx.theme().secondary_foreground),
-                    )
-                    .tooltip("Stop")
-                    .on_click(cx.listener(move |view, _, _, cx| {
+                Self::stop_icon("stop-turn", "Stop", cx).on_click(cx.listener(
+                    move |view, _, _, cx| {
                         let result = view
                             .runtime
                             .stop_thread(CommandId(Uuid::new_v4().to_string()), id.clone())
                             .map(|_| ());
                         view.report(result, cx);
-                    })),
+                    }
+                )),
             )
         });
         let preferences = self.settings.read(cx).preferences();
@@ -2042,22 +2122,7 @@ impl Render for Desktop {
                 .workspaces
                 .get_mut(&thread.id)
                 .expect("selected workspace");
-            workspace
-                .questions
-                .retain(|id, _| thread.questions.iter().any(|q| q.id == *id));
-            for q in &thread.questions {
-                workspace.questions.entry(q.id.clone()).or_insert_with(|| {
-                    cx.new(|cx| {
-                        Questions::new(
-                            self.runtime.clone(),
-                            thread.id.clone(),
-                            q.clone(),
-                            window,
-                            cx,
-                        )
-                    })
-                });
-            }
+            Questions::reconcile(&mut workspace.questions, &self.runtime, thread, window, cx);
         }
 
         use sidebar::SidebarEdge;
@@ -2322,6 +2387,9 @@ impl Render for Desktop {
                         WorkspaceTab::Traces => self
                             .trace_panel(&thread.id, px(right_width), window, cx)
                             .into_any_element(),
+                        WorkspaceTab::SideChat => self
+                            .side_chat_panel(&thread.id, px(right_width), window, cx)
+                            .into_any_element(),
                     };
                     layout.child(
                         div()
@@ -2362,6 +2430,7 @@ impl Render for Desktop {
                         WorkspaceTab::AllFiles => "Resize all files",
                         WorkspaceTab::Changes => "Resize changes",
                         WorkspaceTab::Traces => "Resize traces",
+                        WorkspaceTab::SideChat => "Resize side chat",
                     };
                     layout.child(SidebarEdge::Right.handle(resize, right_width, narrow, cx))
                 },

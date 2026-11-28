@@ -164,11 +164,24 @@ impl Desktop {
                     Button::new(SharedString::from(format!("{request}/{option}")))
                         .label(choice.name.clone())
                         .on_click(cx.listener(move |view, _, _, cx| {
-                            let result = view
-                                .runtime
-                                .respond_to_permission(&thread, &run, &request, option.clone())
-                                .and_then(|_| view.refresh(cx));
-                            view.report(result, cx);
+                            let result = view.runtime.respond_to_permission(
+                                &thread,
+                                &run,
+                                &request,
+                                option.clone(),
+                            );
+                            if let Some(parent) = side_chat::side_chat_parent(&thread) {
+                                if let Err(error) = result {
+                                    view.set_side_error(
+                                        &ThreadId(parent.to_owned()),
+                                        error.to_string(),
+                                        cx,
+                                    );
+                                }
+                            } else {
+                                let result = result.and_then(|_| view.refresh(cx));
+                                view.report(result, cx);
+                            }
                         })),
                 )
             }),
