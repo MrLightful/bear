@@ -79,24 +79,36 @@ impl PathMatch {
     }
 
     fn reference(&self) -> String {
-        let mut label = String::new();
-        for char in self.name.chars() {
-            if "\\[]*_&<`".contains(char) {
-                label.push('\\');
-            }
-            label.push(char);
-        }
-        let mut destination = String::new();
-        for byte in self.path.bytes() {
-            if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
-                destination.push(char::from(byte));
-            } else {
-                use std::fmt::Write;
-                let _ = write!(destination, "%{byte:02X}");
-            }
-        }
-        format!("[{label}]({destination})")
+        format!(
+            "[@{}](bear-file:{})",
+            escape_label(&self.name),
+            encode_path(&self.path)
+        )
     }
+}
+
+fn escape_label(text: &str) -> String {
+    let mut label = String::new();
+    for ch in text.chars() {
+        if "\\[]*_&<`".contains(ch) {
+            label.push('\\');
+        }
+        label.push(ch);
+    }
+    label
+}
+
+fn encode_path(path: &str) -> String {
+    let mut destination = String::new();
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
+            destination.push(char::from(byte));
+        } else {
+            use std::fmt::Write;
+            let _ = write!(destination, "%{byte:02X}");
+        }
+    }
+    destination
 }
 
 fn checkout_paths(
@@ -165,6 +177,118 @@ fn checkout_paths(
     matches.sort_unstable_by(|a, b| a.path.cmp(&b.path));
     matches.dedup_by(|a, b| a.path == b.path);
     Ok(matches)
+}
+
+pub(super) struct ComposerReference {
+    pub range: std::ops::Range<usize>,
+    pub label: String,
+    pub icon: IconName,
+    provider_text: String,
+}
+
+pub(super) fn composer_references(text: &str) -> Vec<ComposerReference> {
+    use percent_encoding::percent_decode_str;
+
+    // The reserved destinations distinguish picker references from ordinary Markdown.
+    // Match them in code and prose alike so selections render wherever the menu opens.
+    let mut references = Vec::new();
+    for (delimiter, _) in text.match_indices("](bear-") {
+        let Some((destination, _)) = text[delimiter + 2..].split_once(')') else {
+            continue;
+        };
+        let (marker, label, icon, provider_text) =
+            if let Some(path) = destination.strip_prefix("bear-file:") {
+                let Ok(decoded) = percent_decode_str(path).decode_utf8() else {
+                    continue;
+                };
+                let Some(entry) = PathMatch::new(Path::new(decoded.as_ref()), false) else {
+                    continue;
+                };
+                let label = escape_label(&entry.name);
+                (
+                    entry.reference(),
+                    format!("@{}", entry.name),
+                    IconName::File,
+                    format!("[{label}]({path})"),
+                )
+            } else if let Some((name, path)) = destination
+                .strip_prefix("bear-skill:")
+                .and_then(|s| s.split_once(':'))
+            {
+                let (Ok(name), Ok(path)) = (
+                    percent_decode_str(name).decode_utf8(),
+                    percent_decode_str(path).decode_utf8(),
+                ) else {
+                    continue;
+                };
+                if !valid_skill_name(&name) || (!path.is_empty() && !valid_skill_path(&path)) {
+                    continue;
+                }
+                let provider_text = if path.is_empty() {
+                    format!("${name}")
+                } else {
+                    format!("[${name}]({path})")
+                };
+                (
+                    skill_reference(&name, &path),
+                    format!("/{name}"),
+                    IconName::BookOpen,
+                    provider_text,
+                )
+            } else {
+                continue;
+            };
+        let end = delimiter + destination.len() + 3;
+        let Some(start) = end.checked_sub(marker.len()) else {
+            continue;
+        };
+        if text.get(start..end) == Some(marker.as_str())
+            && references
+                .last()
+                .is_none_or(|last: &ComposerReference| last.range.end <= start)
+        {
+            references.push(ComposerReference {
+                range: start..end,
+                label,
+                icon,
+                provider_text,
+            });
+        }
+    }
+    references
+}
+
+pub(super) fn provider_text(text: &str) -> std::borrow::Cow<'_, str> {
+    let references = composer_references(text);
+    if references.is_empty() {
+        return text.into();
+    }
+    let mut result = String::new();
+    let mut end = 0;
+    for reference in references {
+        result.push_str(&text[end..reference.range.start]);
+        result.push_str(&reference.provider_text);
+        end = reference.range.end;
+    }
+    result.push_str(&text[end..]);
+    result.into()
+}
+
+fn skill_reference(name: &str, path: &str) -> String {
+    format!(
+        "[/{}](bear-skill:{}:{})",
+        escape_label(name),
+        encode_path(name),
+        encode_path(path)
+    )
+}
+
+fn valid_skill_name(name: &str) -> bool {
+    !name.is_empty() && !name.chars().any(|ch| ch.is_control() || ch.is_whitespace())
+}
+
+fn valid_skill_path(path: &str) -> bool {
+    Path::new(path).is_absolute() && !path.contains(')') && !path.chars().any(char::is_control)
 }
 
 struct Choice {
@@ -244,23 +368,22 @@ impl Catalog {
 }
 
 fn skill_choice(skill: &ProviderSkill, ambiguous: bool) -> Option<Choice> {
-    let mention = format!("${}", skill.name);
-    let (detail, replacement) = if ambiguous {
-        // Codex resolves linked mentions by native path. Its parser ends the link at
-        // the first closing parenthesis and does not decode an escaped destination.
-        let path = skill.path.to_str()?;
-        if path.contains(')') || path.chars().any(char::is_control) {
-            return None;
-        }
+    if !valid_skill_name(&skill.name) {
+        return None;
+    }
+    let (detail, path) = if ambiguous {
+        // Codex resolves same-name mentions by native path and stops at the first `)`.
+        let path = skill.path.to_str().filter(|path| valid_skill_path(path))?;
         let detail = skill
             .scope
             .as_ref()
             .map_or_else(|| path.to_owned(), |scope| format!("{scope} · {path}"));
-        (detail, format!("[{mention}]({path}) "))
+        (detail, path)
     } else {
         let detail = skill.description.as_ref().or(skill.scope.as_ref());
-        (detail.cloned().unwrap_or_default(), format!("{mention} "))
+        (detail.cloned().unwrap_or_default(), "")
     };
+    let replacement = format!("{} ", skill_reference(&skill.name, path));
     Some(Choice {
         label: format!("/{}", skill.name),
         icon: IconName::BookOpen,
@@ -605,7 +728,7 @@ impl Desktop {
                 let input = input.clone();
                 cx.listener(
                     move |view, _: &gpui_component::input::Backspace, window, cx| {
-                        if view.edit_inline_attachment(
+                        if view.edit_inline_pill(
                             &input,
                             attachments::Direction::Backward,
                             true,
@@ -620,7 +743,7 @@ impl Desktop {
             .capture_action({
                 let input = input.clone();
                 cx.listener(move |view, _: &gpui_component::input::Delete, window, cx| {
-                    if view.edit_inline_attachment(
+                    if view.edit_inline_pill(
                         &input,
                         attachments::Direction::Forward,
                         true,
@@ -635,7 +758,7 @@ impl Desktop {
                 let input = input.clone();
                 cx.listener(
                     move |view, _: &gpui_component::input::MoveRight, window, cx| {
-                        if view.edit_inline_attachment(
+                        if view.edit_inline_pill(
                             &input,
                             attachments::Direction::Forward,
                             false,
@@ -651,7 +774,7 @@ impl Desktop {
                 let input = input.clone();
                 cx.listener(
                     move |view, _: &gpui_component::input::MoveLeft, window, cx| {
-                        if view.edit_inline_attachment(
+                        if view.edit_inline_pill(
                             &input,
                             attachments::Direction::Backward,
                             false,
@@ -666,7 +789,7 @@ impl Desktop {
             .capture_action({
                 let input = input.clone();
                 cx.listener(move |view, _: &gpui_component::input::Cut, window, cx| {
-                    if view.replace_partial_attachment_selection(&input, None, window, cx) {
+                    if view.replace_partial_pill_selection(&input, None, window, cx) {
                         cx.stop_propagation();
                     }
                 })
@@ -681,7 +804,7 @@ impl Desktop {
                             .key_char
                             .as_deref()
                             .filter(|text| !text.is_empty() && !text.chars().any(char::is_control))
-                        && view.replace_partial_attachment_selection(&input, Some(text), window, cx)
+                        && view.replace_partial_pill_selection(&input, Some(text), window, cx)
                     {
                         cx.stop_propagation();
                     }
@@ -691,7 +814,7 @@ impl Desktop {
                 _name,
                 Input::new(input)
                     .appearance(false)
-                    .inline_elements(self.composer_attachment_pills(input, window, cx))
+                    .inline_elements(self.composer_pills(input, window, cx))
             ));
         if input.read(cx).text().len() == 0 && !input.focus_handle(cx).is_focused(window) {
             let shortcut = window

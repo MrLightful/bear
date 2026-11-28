@@ -121,12 +121,12 @@ for line in sys.stdin:
             {"cwd": str(Path.cwd()), "skills": [
                 {"name": "build-guide", "enabled": True, "path": str(Path.cwd() / "build" / "SKILL.md"),
                  "shortDescription": "Build the workspace"},
-                {"name": "lint-guide", "enabled": True, "path": str(Path.cwd() / "lint" / "SKILL.md"),
+                {"name": "lint.guide", "enabled": True, "path": str(Path.cwd() / "lint (local)" / "SKILL.md"),
                  "interface": {"shortDescription": "Run the linter"}},
                 {"name": "disabled-guide", "enabled": False, "path": "/disabled/SKILL.md"},
                 {"name": "shared-skill", "enabled": True, "path": str(Path.cwd() / "repo" / "SKILL.md"),
                  "scope": "repo"},
-                {"name": "shared-skill", "enabled": True, "path": str(Path.cwd() / "user" / "SKILL.md"),
+                {"name": "shared-skill", "enabled": True, "path": str(Path.cwd() / "user skills" / "SKILL.md"),
                  "scope": "user"},
             ]},
         ]}

@@ -1310,9 +1310,9 @@ impl Desktop {
         }
         let steer = attachments.is_empty(&text)
             && self.settings.read(cx).preferences().follow_up == FollowUp::Steer;
-        let steering_text = steer.then(|| text.clone());
-        let action = if steer {
-            Action::SendAuto { text }
+        let steering_text = steer.then(|| suggestions::provider_text(&text).into_owned());
+        let action = if let Some(text) = &steering_text {
+            Action::SendAuto { text: text.clone() }
         } else {
             attachments.action(&text)
         };

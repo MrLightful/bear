@@ -773,6 +773,7 @@ impl Desktop {
             &launch.message,
             draft.files.iter().map(|file| file.name.as_str()),
         );
+        let message = suggestions::provider_text(&message);
         let preview = message.split_whitespace().collect::<Vec<_>>().join(" ");
         let date = draft
             .created

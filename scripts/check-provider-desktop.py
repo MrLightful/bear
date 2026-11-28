@@ -224,27 +224,35 @@ def check_suggestions(executable, tmp, env):
     (checkout / "private-folder" / "hidden.md").touch()
     (checkout / "private.md").touch()
     env = dict(env, HUGGLER_CODEX=str(ROOT / "tests/fixtures/context-provider.py"))
-    first = "$build-guide Read [Setup (local).md](docs/Setup%20%28local%29.md) first"
+    build_skill = "$build-guide"
+    lint_skill = "$lint.guide"
+    first = f"{build_skill} Read [Setup (local).md](docs/Setup%20%28local%29.md) first"
     followup = (
-        "🛠 Use $lint-guide please with [Setup.md](docs/Setup.md) in [docs](docs) and "
-        f"[$shared-skill]({checkout / 'user' / 'SKILL.md'}) again"
+        f"🛠 Use {lint_skill} please with [Setup.md](docs/Setup.md) in [docs](docs) and "
+        f"[$shared-skill]({checkout / 'user skills' / 'SKILL.md'}) again"
     )
     ready = "Ready/$build-guide Read Setup (local).md first/Completed"
     run_window(executable, state, [
         {"key": "cmd-shift-n"}, {"click": "Git checkout"}, {"key": "cmd-a"},
         {"type": str(checkout / "docs")}, {"click": "Back to message"},
-        {"click": "First message"}, {"type": "/build"}, {"see": "suggestion//build-guide"},
-        {"key": "enter"}, {"type": "Read @setup"},
+        {"click": "First message"}, {"type": "[Setup.md](docs/Setup.md)"},
+        {"absent": "Remove @Setup.md"},
+        {"key": "cmd-a"}, {"type": "```\n@setup"},
+        {"see": "suggestion/Setup.md"}, {"key": "enter"}, {"see": "Remove @Setup.md"},
+        {"key": "cmd-a"}, {"type": "/build"}, {"see": "suggestion//build-guide"},
+        {"key": "enter"}, {"see": "Remove /build-guide"}, {"type": "Read @setup"},
         {"see": "suggestion/Setup.md"}, {"see": "suggestion/Setup (local).md"},
-        {"key": "down"}, {"key": "tab"}, {"type": "first"},
+        {"key": "down"}, {"key": "tab"}, {"see": "Remove @Setup (local).md"},
+        {"key": "backspace"}, {"key": "backspace"}, {"absent": "Remove @Setup (local).md"},
+        {"key": "cmd-z"}, {"see": "Remove @Setup (local).md"}, {"type": " first"},
         {"key": "enter"}, {"see": ready},
         {"click": "Message"}, {"type": "Use /guide"},
-        {"see": "suggestion//build-guide"}, {"see": "suggestion//lint-guide"},
+        {"see": "suggestion//build-guide"}, {"see": "suggestion//lint.guide"},
         {"absent": "suggestion//disabled-guide"}, {"absent": "suggestion//other-checkout"},
-        {"key": "escape"}, {"absent": "suggestion//lint-guide"},
+        {"key": "escape"}, {"absent": "suggestion//lint.guide"},
         {"key": "cmd-a"}, {"type": "🛠 Use /lint please"},
-        {"key": "alt-left"}, {"key": "left"}, {"see": "suggestion//lint-guide"},
-        {"click": "suggestion//lint-guide"},
+        {"key": "alt-left"}, {"key": "left"}, {"see": "suggestion//lint.guide"},
+        {"click": "suggestion//lint.guide"}, {"see": "Remove /lint.guide"},
         {"key": "cmd-right"}, {"type": " with @private"}, {"see": "No matching paths"}, {"absent": "suggestion/private-folder"},
         *[{"key": "backspace"}] * len("private"), {"type": "setup"},
         {"see": "suggestion/Setup.md"}, {"key": "enter"}, {"type": "in @docs"},

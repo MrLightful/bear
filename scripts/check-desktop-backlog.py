@@ -57,7 +57,7 @@ def check(executable, root, screenshots=None):
         {"click": "model/fixture-deep"}, {"click": "Effort"}, {"click": "effort/high"},
         {"click": "Fast mode off"}, {"key": "escape"},
         {"click": "First message"}, {"type": "/build"},
-        {"see": "suggestion//build-guide"}, {"key": "enter"},
+        {"see": "suggestion//build-guide"}, {"key": "enter"}, {"see": "Remove /build-guide"},
         {"type": "Review the attached notes."},
         {"next_file_selection": [str(attachment)]}, {"click": "Attach files"},
         {"key": "cmd-a"}, {"key": "cmd-c"}, {"clipboard_contains": marker},
