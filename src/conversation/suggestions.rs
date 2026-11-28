@@ -29,10 +29,11 @@ struct Trigger {
     start: usize,
     end: usize,
     query: String,
+    side_chat_commands: bool,
 }
 
 impl Trigger {
-    fn at(text: &str, cursor: usize) -> Option<Self> {
+    fn at(text: &str, cursor: usize, main_composer: bool) -> Option<Self> {
         let before = text.get(..cursor)?;
         let start = before
             .char_indices()
@@ -48,12 +49,18 @@ impl Trigger {
             Some(b'/') if !text[start + 1..end].contains(['/', '\\']) => Kind::Skills,
             _ => return None,
         };
+        let side_chat_commands =
+            main_composer && kind == Kind::Skills && text[..start].trim().is_empty();
+        if main_composer && !side_chat_commands && side_chat::command_prompt(text).is_some() {
+            return None;
+        }
         let query = before[start + 1..].to_lowercase();
         Some(Self {
             kind,
             start,
             end,
             query,
+            side_chat_commands,
         })
     }
 
@@ -419,12 +426,26 @@ struct Menu {
 
 impl Menu {
     fn filter(&mut self) {
-        self.selected = 0;
-        self.choices = self
-            .catalog
-            .as_ref()
-            .map(|catalog| catalog.matches(&self.trigger.query))
-            .unwrap_or_default();
+        let query = &self.trigger.query;
+        self.choices.clear();
+        if self.trigger.side_chat_commands {
+            self.choices.extend(
+                side_chat::COMMANDS
+                    .into_iter()
+                    .filter(|command| command[1..].starts_with(query))
+                    .map(|command| Choice {
+                        label: command.into(),
+                        icon: IconName::PanelRightOpen,
+                        detail: "Open side chat".into(),
+                        replacement: format!("{command} "),
+                    }),
+            );
+        }
+        if let Ok(catalog) = &self.catalog {
+            self.choices.extend(catalog.matches(query));
+            self.choices.truncate(LIMIT);
+        }
+        self.selected = self.selected.min(self.choices.len().saturating_sub(1));
     }
 }
 
@@ -489,7 +510,13 @@ impl Desktop {
             }
     }
 
-    fn trigger(input: &Entity<InputState>, window: &mut Window, cx: &mut App) -> Option<Trigger> {
+    fn trigger(
+        &self,
+        input: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Trigger> {
+        let main_composer = input == &self.prompt;
         input.update(cx, |input, cx| {
             if !input.focus_handle(cx).is_focused(window)
                 || input.marked_text_range(window, cx).is_some()
@@ -499,7 +526,7 @@ impl Desktop {
             {
                 return None;
             }
-            Trigger::at(&input.value(), input.cursor())
+            Trigger::at(&input.value(), input.cursor(), main_composer)
         })
     }
 
@@ -512,13 +539,7 @@ impl Desktop {
         if !self.composer_is_active(input) {
             return;
         }
-        if *input == self.prompt && side_chat::command_prompt(&input.read(cx).value()).is_some() {
-            if self.suggestions.menu.take().is_some() {
-                cx.notify();
-            }
-            return;
-        }
-        let Some(trigger) = Self::trigger(input, window, cx) else {
+        let Some(trigger) = self.trigger(input, window, cx) else {
             self.suggestions.dismissed = None;
             if self.suggestions.menu.take().is_some() {
                 cx.notify();
@@ -535,6 +556,7 @@ impl Desktop {
         {
             if menu.trigger != trigger {
                 menu.trigger = trigger;
+                menu.selected = 0;
                 menu.filter();
                 cx.notify();
             }
@@ -551,6 +573,7 @@ impl Desktop {
             _load: None,
             trigger,
         };
+        menu.filter();
         if menu.trigger.kind == Kind::Paths && checkout.as_os_str().is_empty() {
             menu.catalog = Err("Choose a checkout to search paths");
         } else {
@@ -648,7 +671,7 @@ impl Desktop {
             }
         };
         if !self.composer_is_active(input)
-            || Self::trigger(input, window, cx).as_ref() != Some(&menu.trigger)
+            || self.trigger(input, window, cx).as_ref() != Some(&menu.trigger)
         {
             return false;
         }
@@ -707,10 +730,14 @@ impl Desktop {
             .capture_action({
                 let input = input.clone();
                 cx.listener(move |view, action: &Enter, window, cx| {
-                    if action.secondary
-                        || !input.focus_handle(cx).is_focused(window)
-                        || (composer != Composer::SideChat
-                            && view.accept_suggestion(&input, None, window, cx))
+                    if action.secondary || !input.focus_handle(cx).is_focused(window) {
+                        return;
+                    }
+                    let side_chat_command = composer == Composer::Main
+                        && side_chat::command_prompt(&input.read(cx).value()).is_some();
+                    if composer != Composer::SideChat
+                        && !side_chat_command
+                        && view.accept_suggestion(&input, None, window, cx)
                     {
                         return;
                     }
@@ -964,5 +991,38 @@ impl Desktop {
                 ),
             );
         field
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Menu, Trigger};
+
+    #[test]
+    fn side_chat_suggestions_match_the_leading_command_without_provider_skills() {
+        let choices = |text: &str, main_composer| {
+            let mut menu = Menu {
+                trigger: Trigger::at(text, text.len(), main_composer).unwrap(),
+                selected: 0,
+                catalog: Err("Skill discovery is unavailable for this provider"),
+                choices: Vec::new(),
+                _load: None,
+            };
+            menu.filter();
+            menu.choices
+                .into_iter()
+                .map(|choice| choice.replacement)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(choices("/", true), ["/btw ", "/side "]);
+        assert_eq!(choices("  /bt", true), ["/btw "]);
+        assert_eq!(choices("/btw", true), ["/btw "]);
+        assert_eq!(choices("/si", true), ["/side "]);
+        assert_eq!(choices("/side", true), ["/side "]);
+        assert!(choices("/sideways", true).is_empty());
+        assert!(choices("Use /side", true).is_empty());
+        assert!(choices("/side", false).is_empty());
+        assert!(Trigger::at("/side @path", "/side @path".len(), true).is_none());
     }
 }

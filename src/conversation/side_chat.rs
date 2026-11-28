@@ -3,6 +3,7 @@ use huggler::{ForkMode, RequestId, Role, RunStatus};
 
 const ID_PREFIX: &str = "bear-side-chat:";
 const HISTORY_LIMIT: usize = 100;
+pub(super) const COMMANDS: [&str; 2] = ["/btw", "/side"];
 
 pub(super) fn thread_id(parent: &ThreadId) -> ThreadId {
     ThreadId(format!("{ID_PREFIX}{}", parent.0))
@@ -23,7 +24,9 @@ pub(super) fn needs_attention(summary: &ConversationSummary) -> bool {
 pub(super) fn command_prompt(text: &str) -> Option<&str> {
     let text = text.trim();
     let end = text.find(char::is_whitespace).unwrap_or(text.len());
-    matches!(&text[..end], "/btw" | "/side").then(|| text[end..].trim_start())
+    COMMANDS
+        .contains(&&text[..end])
+        .then(|| text[end..].trim_start())
 }
 
 pub(super) struct SideChat {
