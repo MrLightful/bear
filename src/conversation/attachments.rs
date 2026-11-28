@@ -111,16 +111,27 @@ fn attachment_chip(
     max_label_width: Pixels,
     cx: &App,
 ) -> Button {
+    inline_chip(
+        id,
+        name,
+        max_label_width,
+        crate::file_icons::icon(Path::new(name), cx.theme().muted_foreground).into_any_element(),
+    )
+}
+
+fn inline_chip(
+    id: impl Into<ElementId>,
+    name: &str,
+    max_label_width: Pixels,
+    icon: AnyElement,
+) -> Button {
     Button::new(id)
         .xsmall()
         .outline()
         .rounded(px(5.))
         .px(rems(CHIP_SIDE_PADDING))
         .cursor_pointer()
-        .child(crate::file_icons::icon(
-            Path::new(name),
-            cx.theme().muted_foreground,
-        ))
+        .child(icon)
         .child(
             div()
                 .text_size(crate::ui::control_text_size())
@@ -249,7 +260,7 @@ impl Attachments {
             }
         }
         launch_workspace::conversation_title(
-            &plain,
+            &suggestions::provider_text(&plain),
             self.active(text).next().map(|file| file.file.name.as_str()),
         )
     }
@@ -277,6 +288,7 @@ impl Attachments {
 
     pub(super) fn action(&self, text: &str) -> Action {
         let (text, files) = self.content(text);
+        let text = suggestions::provider_text(&text).into_owned();
         if files.is_empty() {
             Action::Enqueue { text }
         } else {
@@ -833,7 +845,7 @@ impl Desktop {
         });
     }
 
-    pub(super) fn replace_partial_attachment_selection(
+    pub(super) fn replace_partial_pill_selection(
         &self,
         input: &Entity<InputState>,
         replacement: Option<&str>,
@@ -841,10 +853,6 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> bool {
         if !input.focus_handle(cx).is_focused(window) {
-            return false;
-        }
-        let draft = self.composer_attachments();
-        if draft.files.is_empty() {
             return false;
         }
         input.update(cx, |input, cx| {
@@ -856,8 +864,10 @@ impl Desktop {
             else {
                 return false;
             };
-            let expanded =
-                inline::expand_selection(selection.clone(), &draft.references(&input.value()));
+            let expanded = inline::expand_selection(
+                selection.clone(),
+                &self.composer_pill_ranges(&input.value()),
+            );
             if expanded == selection {
                 return false;
             }
@@ -888,7 +898,7 @@ impl Desktop {
             return false;
         };
         if let Some(text) = clipboard.text()
-            && self.replace_partial_attachment_selection(input, Some(&text), window, cx)
+            && self.replace_partial_pill_selection(input, Some(&text), window, cx)
         {
             return true;
         }
@@ -994,7 +1004,7 @@ impl Desktop {
                                     undo_bytes <= Attachment::MAX_TOTAL_BYTES
                                         && undo_count <= Attachment::MAX_FILES
                                 });
-                                let references = draft.references(&text);
+                                let references = composer_pill_ranges(draft, &text);
                                 let mut markers = Vec::new();
                                 for file in batch.into_iter().skip(previous) {
                                     let position = draft.next_position;
@@ -1041,12 +1051,8 @@ impl Desktop {
         if !self.composer_is_active(input) || !input.focus_handle(cx).is_focused(window) {
             return;
         }
-        let draft = self.composer_attachments();
-        if draft.files.is_empty() {
-            return;
-        }
         let cursor = input.read(cx).cursor();
-        let markers = draft.references(&input.read(cx).value());
+        let markers = self.composer_pill_ranges(&input.read(cx).value());
         let next = inline::expand_selection(cursor..cursor, &markers).start;
         if next == cursor {
             return;
@@ -1061,7 +1067,7 @@ impl Desktop {
         });
     }
 
-    pub(super) fn edit_inline_attachment(
+    pub(super) fn edit_inline_pill(
         &self,
         input: &Entity<InputState>,
         direction: Direction,
@@ -1072,8 +1078,7 @@ impl Desktop {
         if !input.focus_handle(cx).is_focused(window) {
             return false;
         }
-        let draft = self.composer_attachments();
-        let matches = draft.references(&input.read(cx).value());
+        let matches = self.composer_pill_ranges(&input.read(cx).value());
         if matches.is_empty() {
             return false;
         }
@@ -1139,7 +1144,11 @@ impl Desktop {
         )
     }
 
-    pub(super) fn composer_attachment_pills(
+    fn composer_pill_ranges(&self, text: &str) -> Vec<(std::ops::Range<usize>, usize)> {
+        composer_pill_ranges(self.composer_attachments(), text)
+    }
+
+    pub(super) fn composer_pills(
         &self,
         input: &Entity<InputState>,
         window: &Window,
@@ -1148,13 +1157,27 @@ impl Desktop {
         let mut style = window.text_style();
         style.font_family = cx.theme().font_family.clone();
         let font_size = crate::ui::control_text_size().to_pixels(window.rem_size());
-        self.composer_attachments()
+        let text = input.read(cx).value();
+        let attachments = self
+            .composer_attachments()
             .files
             .iter()
             .filter_map(|entry| {
                 let position = entry.position?;
                 let name = &entry.file.name;
-                let marker = reference(position, name);
+                Some((reference(position, name), name.clone(), None))
+            });
+        let mut seen = std::collections::HashSet::new();
+        let mentions = suggestions::composer_references(&text)
+            .into_iter()
+            .filter_map(|reference| {
+                let marker = &text[reference.range];
+                seen.insert(marker)
+                    .then(|| (marker.to_owned(), reference.label, Some(reference.icon)))
+            });
+        attachments
+            .chain(mentions)
+            .map(|(marker, name, icon)| {
                 let label: SharedString = name.replace(['\r', '\n', '\t'], " ").into();
                 let name_width = window
                     .text_system()
@@ -1165,24 +1188,24 @@ impl Desktop {
                     rems(2. * CHIP_SIDE_PADDING + 2.).to_pixels(window.rem_size()) + px(2.);
                 let width = name_width.min(px(168.)) + chrome + px(4.);
                 let input = input.downgrade();
-                let name = name.clone();
-                Some(gpui_component::input::InputInlineElement::new(
+                gpui_component::input::InputInlineElement::new(
                     marker.clone(),
                     width,
                     move |range, width, height, selected| {
-                        DraftAttachmentPill {
+                        DraftPill {
                             input: input.clone(),
                             marker: marker.clone(),
                             range,
                             selected,
                             name: name.clone(),
+                            icon: icon.clone(),
                             width: (width - px(4.)).max(px(0.)),
                             height,
                             label_width: (width - chrome - px(4.)).max(px(0.)),
                         }
                         .into_any_element()
                     },
-                ))
+                )
             })
             .collect()
     }
@@ -1248,28 +1271,45 @@ impl Desktop {
     }
 }
 
+fn composer_pill_ranges(draft: &Attachments, text: &str) -> Vec<(std::ops::Range<usize>, usize)> {
+    let mut matches = draft.references(text);
+    matches.extend(
+        suggestions::composer_references(text)
+            .into_iter()
+            .map(|reference| (reference.range, 0)),
+    );
+    matches.sort_unstable_by_key(|(range, _)| range.start);
+    matches
+}
+
 #[derive(IntoElement)]
-struct DraftAttachmentPill {
+struct DraftPill {
     input: WeakEntity<InputState>,
     marker: String,
     range: std::ops::Range<usize>,
     selected: bool,
     name: String,
+    icon: Option<IconName>,
     width: Pixels,
     height: Pixels,
     label_width: Pixels,
 }
 
-impl RenderOnce for DraftAttachmentPill {
+impl RenderOnce for DraftPill {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let title = format!("Remove {}", self.name);
+        let icon = match self.icon {
+            Some(icon) => Icon::new(icon).small().into_any_element(),
+            None => crate::file_icons::icon(Path::new(&self.name), cx.theme().muted_foreground)
+                .into_any_element(),
+        };
         div().pl(px(2.)).pt(px(1.)).child(control!(
             title.clone(),
-            attachment_chip(
-                ("inline-attachment", self.range.start),
+            inline_chip(
+                ("inline-pill", self.range.start),
                 &self.name,
                 self.label_width,
-                cx
+                icon
             )
             .w(self.width)
             .h((self.height - px(2.)).max(px(0.)))

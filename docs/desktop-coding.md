@@ -67,7 +67,7 @@ While a response is running, the summary shows counts, the latest intermediate m
 
 ## Mention a file or skill
 
-In **First message** or **Message**, type `@` and part of a filename or path to find a file in the conversation's checkout. Choose a result to insert a relative file reference. With a Codex provider selected, type `/` and part of a skill name to find enabled skills. Choosing a skill inserts its `$skill-name` mention. When skills share a name, the suggestions show their paths and the selected mention includes its path.
+In **First message** or **Message**, type `@` and part of a filename or path to find an item in the conversation's checkout. With a Codex provider selected, type `/` and part of a skill name to find enabled skills. Choosing a result adds an inline pill. Select the pill’s remove button or press Backspace at its right edge to remove the reference. Bear sends the relative checkout path for a file or folder and the skill mention for a skill. When skills share a name, the suggestions show their paths so you can choose the intended skill.
 
 Use **↑** and **↓** to move through the suggestions, **Enter** or **Tab** to insert the highlighted result, and **Esc** to close the menu. You can also click a result. Continue editing your draft or send it with the up arrow.
 
