@@ -31,7 +31,7 @@ mod qualification;
 use anyhow::{Context as _, Result};
 use conversation::Desktop;
 use gpui::{prelude::*, *};
-use gpui_component::Root;
+use gpui_component::{Root, WindowExt};
 use huggler::{Huggler, Provider};
 use std::{path::PathBuf, sync::Arc};
 
@@ -46,7 +46,13 @@ actions!(
         FocusMessage,
         SendMessage,
         CloseDocument,
-        SaveDocument
+        SaveDocument,
+        ToggleConversations,
+        ToggleWorkspaceSidebar,
+        NextWorkspaceTab,
+        PreviousWorkspaceTab,
+        JumpToLatestMessage,
+        StopCurrentThread
     ]
 );
 
@@ -182,6 +188,12 @@ fn main() -> Result<()> {
                 Some("HugglerComposer && command_to_send > Input"),
             ),
             KeyBinding::new("secondary-l", FocusMessage, None),
+            KeyBinding::new("secondary-b", ToggleConversations, None),
+            KeyBinding::new("secondary-shift-b", ToggleWorkspaceSidebar, None),
+            KeyBinding::new("ctrl-tab", NextWorkspaceTab, None),
+            KeyBinding::new("ctrl-shift-tab", PreviousWorkspaceTab, None),
+            KeyBinding::new("secondary-shift-j", JumpToLatestMessage, None),
+            KeyBinding::new("secondary-shift-k", StopCurrentThread, None),
             KeyBinding::new(
                 "secondary-w",
                 CloseDocument,
@@ -193,17 +205,31 @@ fn main() -> Result<()> {
                 Some(conversation::DOCUMENT_CONTEXT),
             ),
         ]);
-        cx.set_menus(vec![Menu {
-            name: "Bear".into(),
-            items: vec![
-                MenuItem::action("Create", NewConversation),
-                MenuItem::action("Create with Setup…", NewConversationWithSetup),
-                MenuItem::action("Settings…", OpenSettings),
-                MenuItem::action("Focus Message", FocusMessage),
-                MenuItem::separator(),
-                MenuItem::action("Quit Bear", Quit),
-            ],
-        }]);
+        cx.set_menus(vec![
+            Menu {
+                name: "Bear".into(),
+                items: vec![
+                    MenuItem::action("Create", NewConversation),
+                    MenuItem::action("Create with Setup…", NewConversationWithSetup),
+                    MenuItem::action("Settings…", OpenSettings),
+                    MenuItem::action("Focus Message", FocusMessage),
+                    MenuItem::action("Stop Current Thread", StopCurrentThread),
+                    MenuItem::separator(),
+                    MenuItem::action("Quit Bear", Quit),
+                ],
+            },
+            Menu {
+                name: "View".into(),
+                items: vec![
+                    MenuItem::action("Toggle Conversations", ToggleConversations),
+                    MenuItem::action("Toggle Workspace Sidebar", ToggleWorkspaceSidebar),
+                    MenuItem::separator(),
+                    MenuItem::action("Next Workspace Tab", NextWorkspaceTab),
+                    MenuItem::action("Previous Workspace Tab", PreviousWorkspaceTab),
+                    MenuItem::action("Jump to Latest Message", JumpToLatestMessage),
+                ],
+            },
+        ]);
 
         let handle = executor.handle().clone();
         let owner = runtime.clone();
@@ -265,16 +291,35 @@ fn main() -> Result<()> {
                 });
             });
         });
-        cx.on_action(move |_: &FocusMessage, cx| {
-            // A dismissed popover can leave GPUI without a focused element to route through.
-            cx.defer(move |cx| {
-                let _ = window_handle.update(cx, |root, window, cx| {
-                    if let Ok(desktop) = root.view().clone().downcast::<Desktop>() {
-                        desktop.update(cx, |view, cx| view.focus_message(window, cx));
-                    }
-                });
-            });
-        });
+        desktop_action::<FocusMessage>(window_handle, Desktop::focus_message, cx);
+        desktop_action::<ToggleConversations>(window_handle, Desktop::toggle_navigation, cx);
+        desktop_action::<ToggleWorkspaceSidebar>(
+            window_handle,
+            Desktop::toggle_workspace_sidebar,
+            cx,
+        );
+        desktop_action::<NextWorkspaceTab>(
+            window_handle,
+            |view, window, cx| {
+                view.cycle_workspace_tab(false, window, cx);
+            },
+            cx,
+        );
+        desktop_action::<PreviousWorkspaceTab>(
+            window_handle,
+            |view, window, cx| {
+                view.cycle_workspace_tab(true, window, cx);
+            },
+            cx,
+        );
+        desktop_action::<JumpToLatestMessage>(window_handle, Desktop::jump_to_latest_message, cx);
+        desktop_action::<StopCurrentThread>(
+            window_handle,
+            |view, _, cx| {
+                view.stop_current_thread(cx);
+            },
+            cx,
+        );
         if focus_window {
             cx.activate(true);
         }
@@ -284,4 +329,26 @@ fn main() -> Result<()> {
         }
     });
     Ok(())
+}
+
+// A dismissed popover can leave GPUI without a focused element to route through.
+fn desktop_action<A: Action>(
+    window_handle: WindowHandle<Root>,
+    perform: fn(&mut Desktop, &mut Window, &mut Context<Desktop>),
+    cx: &mut App,
+) {
+    cx.on_action(move |_: &A, cx| {
+        cx.defer(move |cx| {
+            let _ = AnyWindowHandle::from(window_handle).update(cx, |root, window, cx| {
+                if window.has_active_dialog(cx) || window.has_active_sheet(cx) {
+                    return;
+                }
+                if let Ok(root) = root.downcast::<Root>()
+                    && let Ok(desktop) = root.read(cx).view().clone().downcast::<Desktop>()
+                {
+                    desktop.update(cx, |view, cx| perform(view, window, cx));
+                }
+            });
+        });
+    });
 }

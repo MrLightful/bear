@@ -47,6 +47,18 @@ Use unique instance IDs. A JSON entry with the same ID as one of the eight prese
 
 If a conversation's checkout was moved or deleted, Bear shows its saved path. Restore the directory at that path to continue the same conversation. To start a conversation in the moved checkout or a different one, select **Choose another checkout**. The original conversation stays in the sidebar with its history.
 
+## Keyboard shortcuts
+
+The **Bear** and **View** menus on macOS list shortcuts for conversation and workspace actions. Use Ctrl in place of ⌘ on Linux and Windows.
+
+| Shortcut | Action |
+| --- | --- |
+| ⌘B | Show or hide the conversations sidebar. |
+| ⌘⇧B | Show or hide the current conversation’s workspace sidebar. |
+| Ctrl+Tab / Ctrl+Shift+Tab | Cycle forward or backward through Chat and open document tabs. |
+| ⌘⇧J | Open Chat and jump to the latest message. |
+| ⌘⇧K | Stop the current thread and pause its queued messages. |
+
 ## Run a project action
 
 Expand **Terminal** in the right sidebar. Click **+** beside the tabs to open another shell. Open the menu beside the play button and choose **Configure** to add or edit named shell commands. You can also manage them under **Settings → Projects → Actions**. The first action is the default. Use **Make default** to move another action onto the play button.
