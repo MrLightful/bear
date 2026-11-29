@@ -11,7 +11,9 @@ Bear uses [Huggler](https://github.com/MrLightful/huggler) as its orchestration 
 
 ## Getting started
 
-Install Git, Xcode, Rust/Cargo 1.94.1 or later, and a signed-in Codex CLI. From the repository root, run:
+Download a packaged executable for your platform from [GitHub Releases](https://github.com/MrLightful/bear/releases).
+
+To run Bear from source, install Git, Xcode, Rust/Cargo 1.94.1 or later, and a signed-in Codex CLI. From the repository root, run the following command.
 
 ```sh
 cargo run --locked --manifest-path Cargo.toml --target-dir target/desktop

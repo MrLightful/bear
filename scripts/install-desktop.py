@@ -64,11 +64,14 @@ def assemble(bundle, executable, package, identifier, features):
     if not minimum:
         raise ValueError("Unable to read deployment target from the executable")
     write_notices(ROOT, contents / "Resources", triple, features)
+    version = package["version"].split("-", 1)[0].split("+", 1)[0]
+    major, minor, patch = map(int, version.split("."))
     info = {
         "CFBundleExecutable": "bear", "CFBundleIdentifier": identifier,
         "CFBundleName": "Bear", "CFBundleDisplayName": "Bear", "CFBundlePackageType": "APPL",
-        "CFBundleShortVersionString": package["version"],
-        "CFBundleVersion": package["metadata"]["macos"]["bundle-version"],
+        "CFBundleShortVersionString": version,
+        # Start above the legacy integer build numbers.
+        "CFBundleVersion": f"{major + 4}.{minor}.{patch}",
         "NSHighResolutionCapable": True, "LSMinimumSystemVersion": minimum[1],
     }
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
