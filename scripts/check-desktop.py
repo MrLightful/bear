@@ -12,6 +12,11 @@ import tempfile
 from desktop_check import installer, isolated_env, launch_thread, run_window, send_message
 
 
+def bundle_build(info):
+    parts = tuple(map(int, info["CFBundleVersion"].split(".")))
+    return (parts + (0, 0))[:3]
+
+
 def check(previous_app):
     provider = os.environ.get("HUGGLER_CODEX") or shutil.which("codex")
     if not provider:
@@ -30,7 +35,8 @@ def check(previous_app):
         if previous_app:
             previous = plistlib.loads((previous_app / info_path).read_bytes())
             assert previous["CFBundleIdentifier"] == new["CFBundleIdentifier"]
-            assert int(previous["CFBundleVersion"]) < int(new["CFBundleVersion"])
+            previous_build = bundle_build(previous)
+            assert previous_build < bundle_build(new)
             def label(info):
                 return f"{info['CFBundleShortVersionString']} (build {info['CFBundleVersion']})"
             print(f"Upgrade {label(previous)} to {label(new)}", flush=True)
@@ -52,7 +58,7 @@ def check(previous_app):
         second = "provider thread resume fixture second turn complete"
         resumed = first + "\n" + second
         prompt = "Respond with exactly: " + first
-        if previous_app and int(previous["CFBundleVersion"]) < 3:
+        if previous_app and previous_build < (3, 0, 0):
             # Builds before the first-message starter opened directly on the setup form.
             launch = [{"click": "Git checkout"}, {"type": str(workspace)}, {"click": "Codex"},
                       {"click": "Conversation name"}, {"type": "Resume check"},

@@ -1,0 +1,123 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing draft release tag to retry (leave blank to run Release Please)
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bear-release-${{ inputs.tag || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      tag: ${{ steps.select-tag.outputs.tag }}
+    steps:
+      - name: Run Release Please
+        id: release-please
+        if: inputs.tag == ''
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          target-branch: main
+      - name: Select the draft release
+        id: select-tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RETRY_TAG: ${{ inputs.tag }}
+          CREATED_TAG: ${{ steps.release-please.outputs.tag_name }}
+        run: |
+          tag="${RETRY_TAG:-$CREATED_TAG}"
+          if [[ -z "$tag" ]]; then
+            exit 0
+          fi
+          if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Expected a release tag in vMAJOR.MINOR.PATCH format"
+            exit 1
+          fi
+          draft="$(gh release view "$tag" --json isDraft --jq .isDraft)"
+          if [[ "$draft" != true ]]; then
+            echo "::error::Release $tag must exist as a draft"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: release
+    if: needs.release.outputs.tag != ''
+    uses: ./.github/workflows/release-candidates.yml
+    with:
+      ref: refs/tags/${{ needs.release.outputs.tag }}
+
+  publish:
+    needs: [release, build]
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: bear-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ needs.release.outputs.tag }}
+      ARCHIVE_COUNT: ${{ needs.build.outputs.archive-count }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bear-*
+          path: distribution
+      - name: Attach archives and publish the release
+        shell: bash
+        run: |
+          version="${RELEASE_TAG#v}"
+          shopt -s nullglob
+          packages=(distribution/bear-*/)
+          if [[ "${#packages[@]}" == 0 || "${#packages[@]}" != "$ARCHIVE_COUNT" ]]; then
+            echo "::error::Expected $ARCHIVE_COUNT build artifacts, found ${#packages[@]}"
+            exit 1
+          fi
+
+          archives=()
+          for package in "${packages[@]}"; do
+            files=("$package"bear-"$version"-*.zip "$package"bear-"$version"-*.tar.gz)
+            if [[ "${#files[@]}" != 1 || ! -s "${files[0]}" ]]; then
+              echo "::error::Expected one nonempty Bear $version archive in $package"
+              exit 1
+            fi
+            archives+=("${files[0]}")
+          done
+
+          draft="$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)"
+          if [[ "$draft" == true ]]; then
+            # GraphQL variables are bound by gh from the fields below.
+            # shellcheck disable=SC2016
+            latest_tag="$(gh api graphql \
+              -f query='query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { latestRelease { tagName } } }' \
+              -f owner="${GH_REPO%/*}" -f name="${GH_REPO#*/}" \
+              --jq '.data.repository.latestRelease.tagName // ""')"
+            latest=true
+            if [[ -n "$latest_tag" && "$latest_tag" != "$RELEASE_TAG" ]] &&
+               [[ "$(printf '%s\n' "$latest_tag" "$RELEASE_TAG" | sort -V | tail -n 1)" == "$latest_tag" ]]; then
+              latest=false
+            fi
+            gh release upload "$RELEASE_TAG" "${archives[@]}" --clobber
+            gh release edit "$RELEASE_TAG" --draft=false --verify-tag --latest="$latest"
+          fi

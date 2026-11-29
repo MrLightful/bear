@@ -105,4 +105,14 @@ Open a **CI** run or run **Release candidates** from the GitHub Actions tab. Dow
 
 The Linux executable links against system libraries. On Ubuntu 24.04, install `libfreetype6`, `libxcb1`, `libxkbcommon0`, and `libxkbcommon-x11-0` if they are missing.
 
-Linux and Windows artifacts are build candidates. Desktop qualification runs on macOS. The macOS packaging job uses `--package-only`. Run the command above in a macOS GUI session to also verify launch, database creation, and quit. [Release candidates workflow](../.github/workflows/release-candidates.yml)
+Desktop runtime qualification runs on macOS. Linux and Windows packages are build-verified. The macOS packaging job uses `--package-only`. Run the command above in a macOS GUI session to also verify launch, database creation, and quit. [Release candidates workflow](../.github/workflows/release-candidates.yml)
+
+## Publish a desktop release
+
+Use [Conventional Commits](https://www.conventionalcommits.org/) on `main`. For squash merges, put the conventional prefix on the PR title. Use `feat:` for a feature, `fix:` for a fix, and `!` or a `BREAKING CHANGE:` footer for breaking changes.
+
+Release Please defaults to `0.1.0` for the first GitHub release. It opens or updates a release PR with the release version in `Cargo.toml` and `Cargo.lock` and release notes in `CHANGELOG.md`. Merge the release PR to create a `vMAJOR.MINOR.PATCH` tag and a draft GitHub release. The **Release** workflow builds the six archives from that tag, keeps them as Actions artifacts, and publishes the draft with all six attached. [Release workflow](../.github/workflows/release.yml)
+
+To use the built-in token, enable **Allow GitHub Actions to create and approve pull requests** in the repository's Actions settings. Approve the workflow run from the release PR when GitHub asks. To trigger PR checks automatically, set a repository Actions secret named `RELEASE_PLEASE_TOKEN` to a fine-grained token scoped to Bear with **Contents** and **Pull requests** read/write access. [GitHub token behavior](https://docs.github.com/en/actions/concepts/security/github_token)
+
+If packaging or upload fails after the draft is created, rerun the failed jobs or dispatch **Release** on `main` with the draft's tag in the **tag** input. The retry rebuilds from the same tag when dispatched manually and replaces any previously uploaded archives on the draft.
