@@ -11,6 +11,43 @@ import tempfile
 from desktop_check import ROOT, isolated_env, launch_thread, run_window, send_message
 
 
+def check_shortcuts(binary):
+    with tempfile.TemporaryDirectory(prefix="bear keyboard shortcuts ") as tmp:
+        root = Path(tmp)
+        checkout = root / "checkout"
+        subprocess.run(["git", "init", "-q", "-b", "main", checkout], check=True)
+        (checkout / "notes.txt").write_text("Shortcut fixture\n")
+        env = isolated_env(root)
+        env["HUGGLER_CODEX"] = str(ROOT / "tests/fixtures/desktop-coding-peer.py")
+        run_window(binary, root / "state", [
+            *launch_thread(checkout, "Keyboard shortcuts", current=True),
+            {"resize": [1120, 740]}, {"see": "thread/Keyboard shortcuts"}, {"see": "Changes tab"},
+            {"key": "cmd-b"}, {"absent": "thread/Keyboard shortcuts"},
+            {"key": "cmd-b"}, {"see": "thread/Keyboard shortcuts"},
+            {"key": "cmd-shift-b"}, {"absent": "Changes tab"},
+            {"key": "cmd-shift-b"}, {"see": "Changes tab"},
+            {"click": "All files tab"}, {"click": "Workspace file/notes.txt"},
+            {"see": "Document text/Shortcut fixture\n"},
+            {"key": "ctrl-tab"}, {"see": "Message"},
+            {"key": "ctrl-shift-tab"}, {"see": "Document text/Shortcut fixture\n"},
+            {"click": "Document mode/Raw"}, {"click": "Raw editor"}, {"type": "Updated"},
+            {"key": "cmd-w"}, {"see": "Discard document edits"},
+            {"key": "ctrl-tab"}, {"key": "cmd-shift-b"},
+            {"see": "Discard document edits"}, {"see": "All files tab"},
+            {"click": "Keep editing"}, {"see": "Raw editor"},
+            {"resize": [640, 440]}, {"key": "cmd-shift-j"},
+            {"see": "Message"}, {"absent": "All files tab"},
+            {"key": "cmd-shift-b"}, {"see": "All files tab"},
+            {"key": "ctrl-tab"}, {"see": "Raw editor"}, {"absent": "All files tab"},
+            {"key": "cmd-w"}, {"click": "Discard document edits"}, {"see": "Message"},
+            *send_message("Wait for my next instruction."),
+            {"see": "writing/Waiting for your instruction."},
+            {"click": "Message"}, {"type": "Review the staged result."}, {"key": "enter"},
+            {"see": "Queued"}, {"key": "cmd-shift-k"}, {"see": "Queue paused"},
+        ], env)
+    print("Native shortcuts toggle sidebars, cycle tabs, jump to Chat, and stop the current thread")
+
+
 def check(binary):
     with tempfile.TemporaryDirectory(prefix="huggler desktop coding ") as tmp:
         root = Path(tmp)
@@ -580,6 +617,7 @@ def check_virtual_lists(binary):
 
 if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve()
+    check_shortcuts(binary)
     check(binary)
     check_editor_reload(binary)
     check_transcript(binary)

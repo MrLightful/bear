@@ -5,14 +5,16 @@ use std::time::Instant;
 
 pub(super) struct Sidebar {
     pub(super) width: f32,
+    pub(super) focus: FocusHandle,
     open: Option<bool>,
     transition: Option<(Instant, f32)>,
 }
 
 impl Sidebar {
-    pub(super) fn new(width: f32) -> Self {
+    pub(super) fn new(width: f32, cx: &mut App) -> Self {
         Self {
             width,
+            focus: cx.focus_handle(),
             open: None,
             transition: None,
         }

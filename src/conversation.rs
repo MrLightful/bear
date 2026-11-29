@@ -309,8 +309,8 @@ impl Desktop {
             remote_project: None,
             #[cfg(unix)]
             remote_projects: HashMap::new(),
-            navigation: sidebar::Sidebar::new(288.),
-            right_sidebar: sidebar::Sidebar::new(336.),
+            navigation: sidebar::Sidebar::new(288., cx),
+            right_sidebar: sidebar::Sidebar::new(336., cx),
             workspace_tab: WorkspaceTab::Changes,
             focus: cx.focus_handle(),
             workspaces: HashMap::new(),
@@ -930,11 +930,7 @@ impl Desktop {
         let input = match &self.current {
             Some(_) => {
                 self.return_to_chat(window, cx);
-                if window.viewport_size().width < NARROW_VIEWPORT_WIDTH
-                    && self.right_sidebar.is_open(false)
-                {
-                    self.right_sidebar.toggle(true);
-                }
+                self.close_workspace_overlay(window);
                 &self.prompt
             }
             None if !self.launch_setup => &self.starter,
@@ -1418,6 +1414,79 @@ impl Desktop {
         }
     }
 
+    pub(crate) fn toggle_navigation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let narrow = window.viewport_size().width < NARROW_VIEWPORT_WIDTH;
+        let open = self.navigation.is_open(!self.show_settings || !narrow);
+        if open && self.navigation.focus.contains_focused(window, cx) {
+            self.focus_workspace(window, cx);
+        }
+        self.navigation.toggle(open);
+        cx.notify();
+    }
+
+    fn close_workspace_overlay(&mut self, window: &Window) {
+        if window.viewport_size().width < NARROW_VIEWPORT_WIDTH && self.right_sidebar.is_open(false)
+        {
+            self.right_sidebar.toggle(true);
+        }
+    }
+
+    pub(crate) fn toggle_workspace_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.local_workspace_visible() {
+            return;
+        }
+        let Some(thread) = &self.current else {
+            return;
+        };
+        let open = self
+            .right_sidebar
+            .is_open(window.viewport_size().width >= NARROW_VIEWPORT_WIDTH);
+        if open && self.right_sidebar.focus.contains_focused(window, cx) {
+            self.focus_workspace(window, cx);
+        }
+        self.right_sidebar.toggle(open);
+        if !open {
+            self.workspace_tab.refresh(&self.workspaces[&thread.id], cx);
+            if self.workspace_tab == WorkspaceTab::Traces {
+                self.refresh_trace_list();
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn jump_to_latest_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.local_workspace_visible()
+            && let Some(thread) = &self.current
+        {
+            if self.workspaces[&thread.id].documents.active().is_some()
+                || (window.viewport_size().width < NARROW_VIEWPORT_WIDTH
+                    && self.right_sidebar.is_open(false))
+            {
+                self.focus_message(window, cx);
+            }
+            self.scroll_to_end(cx);
+        }
+    }
+
+    fn can_stop_thread(thread: &ConversationDetail) -> bool {
+        thread.foreground_run.is_some() || (thread.queued_count > 0 && !thread.queue_held)
+    }
+
+    pub(crate) fn stop_current_thread(&mut self, cx: &mut Context<Self>) {
+        if self.local_workspace_visible()
+            && let Some(thread) = self
+                .current
+                .as_ref()
+                .filter(|thread| Self::can_stop_thread(thread))
+        {
+            let result = self
+                .runtime
+                .stop_thread(CommandId(Uuid::new_v4().to_string()), thread.id.clone())
+                .map(|_| ());
+            self.report(result, cx);
+        }
+    }
+
     fn navigation_toggle(&self, open: bool, cx: &Context<Self>) -> Div {
         let action = if open {
             "Hide conversations"
@@ -1431,11 +1500,8 @@ impl Desktop {
                 .small()
                 .icon(IconName::PanelLeft)
                 .selected(open)
-                .tooltip(action)
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.navigation.toggle(open);
-                    cx.notify();
-                }))
+                .tooltip_with_action(action, &crate::ToggleConversations, None)
+                .on_click(cx.listener(|view, _, window, cx| view.toggle_navigation(window, cx)))
         )
     }
 
@@ -1500,26 +1566,9 @@ impl Desktop {
                         .small()
                         .icon(IconName::PanelRight)
                         .selected(right_open)
-                        .tooltip(action)
-                        .on_click(cx.listener(move |view, _, _window, cx| {
-                            if right_open && view.side_chat_focused(_window, cx) {
-                                view.focus_workspace(_window, cx);
-                            }
-                            #[cfg(target_os = "macos")]
-                            if right_open
-                                && let Some(thread) = &view.current
-                                && view.workspaces[&thread.id].terminal.is_focused(_window, cx)
-                            {
-                                view.focus_workspace(_window, cx);
-                            }
-                            view.right_sidebar.toggle(right_open);
-                            if !right_open && let Some(thread) = &view.current {
-                                view.workspace_tab.refresh(&view.workspaces[&thread.id], cx);
-                                if view.workspace_tab == WorkspaceTab::Traces {
-                                    view.refresh_trace_list();
-                                }
-                            }
-                            cx.notify();
+                        .tooltip_with_action(action, &crate::ToggleWorkspaceSidebar, None)
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.toggle_workspace_sidebar(window, cx);
                         }))
                 ))
             })
@@ -1879,8 +1928,7 @@ impl Desktop {
             .as_ref()
             .or(thread.latest_run.as_ref());
         let busy = thread.foreground_run.is_some() || thread.queued_count > 0;
-        let can_stop =
-            thread.foreground_run.is_some() || (thread.queued_count > 0 && !thread.queue_held);
+        let can_stop = Self::can_stop_thread(thread);
         let attachments = &self.workspaces[&thread.id].attachments;
         let text = self.prompt.read(cx).value();
         let empty_draft =
@@ -1903,18 +1951,11 @@ impl Desktop {
         };
         let workspace = &self.workspaces[&thread.id];
         let stop = can_stop.then(|| {
-            let id = thread.id.clone();
             control!(
                 "Stop thread",
-                Self::stop_icon("stop-turn", "Stop", cx).on_click(cx.listener(
-                    move |view, _, _, cx| {
-                        let result = view
-                            .runtime
-                            .stop_thread(CommandId(Uuid::new_v4().to_string()), id.clone())
-                            .map(|_| ());
-                        view.report(result, cx);
-                    }
-                )),
+                Self::stop_icon("stop-turn", "Stop", cx)
+                    .tooltip_with_action("Stop thread", &crate::StopCurrentThread, None)
+                    .on_click(cx.listener(|view, _, _, cx| view.stop_current_thread(cx))),
             )
         });
         let preferences = self.settings.read(cx).preferences();
@@ -2081,6 +2122,11 @@ impl Desktop {
                     .border_color(cx.theme().border)
                     .shadow_sm()
                     .block_mouse_except_scroll()
+                    .tooltip_with_action(
+                        "Jump to latest message",
+                        &crate::JumpToLatestMessage,
+                        None
+                    )
                     .child(Icon::new(IconName::ArrowDown).with_size(px(16.)))
                     .on_click(cx.listener(|view, _, _, cx| view.scroll_to_end(cx)))
             ))
@@ -2192,6 +2238,7 @@ impl Render for Desktop {
                             v_flex()
                                 .h_full()
                                 .w(px(left_width))
+                                .track_focus(&self.navigation.focus)
                                 .flex_shrink_0()
                                 .bg(cx.theme().sidebar)
                                 .border_r_1()
@@ -2406,6 +2453,7 @@ impl Render for Desktop {
                             .child(
                                 v_flex()
                                     .w(px(right_width))
+                                    .track_focus(&self.right_sidebar.focus)
                                     .h_full()
                                     .border_l_1()
                                     .border_color(cx.theme().sidebar_border)

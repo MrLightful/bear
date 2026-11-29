@@ -88,15 +88,6 @@ impl Desktop {
         }
     }
 
-    pub(super) fn side_chat_focused(&self, window: &Window, cx: &App) -> bool {
-        self.workspace_tab == WorkspaceTab::SideChat
-            && self
-                .current
-                .as_ref()
-                .and_then(|thread| self.workspaces[&thread.id].side_chat.as_ref())
-                .is_some_and(|side| side.draft.focus_handle(cx).is_focused(window))
-    }
-
     pub(super) fn reveal_side_chat(
         &mut self,
         parent: &ThreadId,

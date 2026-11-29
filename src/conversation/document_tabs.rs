@@ -361,6 +361,44 @@ impl Desktop {
         tabs.active_mut(id)
     }
 
+    pub(crate) fn cycle_workspace_tab(
+        &mut self,
+        backwards: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.local_workspace_visible() {
+            return;
+        }
+        let Some(thread) = &self.current else {
+            return;
+        };
+        let tabs = &mut self
+            .workspaces
+            .get_mut(&thread.id)
+            .expect("selected workspace")
+            .documents;
+        if tabs.tabs.is_empty() {
+            return;
+        }
+
+        let count = tabs.tabs.len() + 1;
+        let current = tabs.active.map_or(0, |index| index + 1);
+        let step = if backwards { count - 1 } else { 1 };
+        let next = (current + step) % count;
+        let Some(index) = next.checked_sub(1) else {
+            self.close_workspace_overlay(window);
+            return self.return_to_chat(window, cx);
+        };
+        tabs.select(index);
+        tabs.active_editor_focus(cx)
+            .unwrap_or_else(|| tabs.tabs[index].focus.clone())
+            .focus(window);
+        self.close_workspace_overlay(window);
+        self.open_active_editor(window, cx);
+        cx.notify();
+    }
+
     pub(super) fn return_to_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(thread) = &self.current {
             self.workspaces
@@ -406,10 +444,7 @@ impl Desktop {
         };
         self.suggestions = Default::default();
         self.model_picker = None;
-        if window.viewport_size().width < NARROW_VIEWPORT_WIDTH && self.right_sidebar.is_open(false)
-        {
-            self.right_sidebar.toggle(true);
-        }
+        self.close_workspace_overlay(window);
         let workspace = self
             .workspaces
             .get_mut(&thread)

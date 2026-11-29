@@ -42,7 +42,7 @@ def check_turn_rail(executable, checkout, env):
     run_window(executable, state, [
         {"see": "active-turn/4"}, {"absent": "Scroll to end"},
         {"resize": [640, 640]}, {"see": "thread/Turn navigation"},
-        {"click": "Hide conversations"}, {"absent": "thread/Turn navigation"},
+        {"key": "cmd-b"}, {"absent": "thread/Turn navigation"},
         {"absent": "turn/5"}, {"max_height": ["turn/1", 10]},
         {"hover": "Show conversations"}, {"absent": "wide-turn/4"},
         {"hover": "turn/1"}, {"see": "wide-turn/1"}, {"absent": "wide-turn/4"},
@@ -53,9 +53,9 @@ def check_turn_rail(executable, checkout, env):
         {"click": summary}, {"see": "Earlier activity omitted"}, {"click": summary},
         {"hover": "Show conversations"}, {"absent": "wide-turn/1"},
         {"click": "turn/3"}, {"in_upper_half": "You/How should we handle upload 3?"}, {"see": "active-turn/3"},
-        {"center_x": ["Scroll to end", 320]}, {"click": "Scroll to end"},
+        {"center_x": ["Scroll to end", 320]}, {"key": "cmd-shift-j"},
         {"see": "active-turn/4"}, {"absent": "Scroll to end"},
-        {"click": "Show conversations"}, {"see": "thread/Turn navigation"},
+        {"key": "cmd-b"}, {"see": "thread/Turn navigation"},
         {"click": "Hide conversations"}, {"see": "turn/3"},
     ], env)
 
