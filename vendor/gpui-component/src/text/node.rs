@@ -8,7 +8,7 @@ use gpui::{
     AnyElement, App, DefiniteLength, Div, Element, ElementId, FontStyle, FontWeight, Half,
     HighlightStyle, InteractiveElement as _, IntoElement, Length, ListState, ObjectFit,
     ParentElement, SharedString, SharedUri, StatefulInteractiveElement, Styled, StyledImage as _,
-    Window, div, img, prelude::FluentBuilder as _, px, relative, rems,
+    TextAlign, Window, div, img, prelude::FluentBuilder as _, px, relative, rems,
 };
 use markdown::mdast;
 use ropey::Rope;
@@ -574,7 +574,7 @@ impl Paragraph {
         node_cx: &NodeContext,
         _window: &mut Window,
         cx: &mut App,
-    ) -> impl IntoElement {
+    ) -> impl IntoElement + Styled {
         let span = self.span;
         let children = &self.children;
 
@@ -1072,23 +1072,32 @@ impl Node {
                                                         .flex()
                                                         .when(
                                                             align == ColumnumnAlign::Center,
-                                                            |this| this.justify_center(),
+                                                            |this| {
+                                                                this.justify_center()
+                                                                    .text_align(TextAlign::Center)
+                                                            },
                                                         )
                                                         .when(
                                                             align == ColumnumnAlign::Right,
-                                                            |this| this.justify_end(),
+                                                            |this| {
+                                                                this.justify_end()
+                                                                    .text_align(TextAlign::Right)
+                                                            },
                                                         )
                                                         .w(Length::Definite(relative(len as f32)))
+                                                        .min_w_0()
                                                         .px_2()
                                                         .py_1()
                                                         .when(!is_last_col, |this| {
                                                             this.border_r_1()
                                                                 .border_color(cx.theme().border)
                                                         })
-                                                        .truncate()
+                                                        .whitespace_normal()
                                                         .child(
                                                             cell.children
-                                                                .render(node_cx, window, cx),
+                                                                .render(node_cx, window, cx)
+                                                                .min_w_0()
+                                                                .max_w(relative(1.)),
                                                         ),
                                                 )
                                             }
