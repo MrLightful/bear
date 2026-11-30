@@ -69,13 +69,13 @@ impl Desktop {
     ) -> Option<impl IntoElement> {
         let workspace = &self.workspaces[thread];
         let settings = self.settings.read(cx);
-        let projects = settings.saved_projects();
-        let project = settings.checkout_project(&workspace.root);
+        let project = settings
+            .checkout_project(&workspace.root)
+            .or_else(|| settings.checkout_project(workspace.main_worktree.as_deref()?));
         let root = project
             .map(|project| &project.root)
             .or(workspace.main_worktree.as_ref())?;
         let actions = project
-            .or_else(|| projects.iter().find(|project| project.root == *root))
             .map(|project| project.actions.clone())
             .unwrap_or_default();
         let primary = actions.first().cloned();

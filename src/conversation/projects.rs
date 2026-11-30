@@ -1,5 +1,5 @@
 use super::*;
-use crate::settings::projects::{SavedProject, pick_checkout};
+use crate::settings::projects::{SavedProject, pick_checkouts};
 use gpui_component::{
     IndexPath,
     list::{List, ListDelegate, ListEvent, ListItem},
@@ -9,9 +9,25 @@ use gpui_component::{
 use std::path::Path;
 
 pub(super) struct ProjectPicker {
-    projects: Vec<SavedProject>,
+    checkouts: Vec<ProjectCheckout>,
     selected: PathBuf,
     matches: Vec<usize>,
+}
+
+struct ProjectCheckout {
+    label: String,
+    root: PathBuf,
+}
+
+fn checkout_label(project: &SavedProject, root: &Path) -> String {
+    if project.repositories.is_empty() {
+        return project.name.clone();
+    }
+    let repository = root
+        .file_name()
+        .unwrap_or(root.as_os_str())
+        .to_string_lossy();
+    format!("{} / {repository}", project.name)
 }
 
 fn project_path_label(path: &Path) -> String {
@@ -43,7 +59,7 @@ impl ListDelegate for ProjectPicker {
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Option<ListItem> {
-        let project = &self.projects[*self.matches.get(ix.row)?];
+        let project = &self.checkouts[*self.matches.get(ix.row)?];
         let path = project.root.display().to_string();
         let row = h_flex()
             .id("project-row")
@@ -56,7 +72,7 @@ impl ListDelegate for ProjectPicker {
                     .flex_1()
                     .min_w_0()
                     .items_start()
-                    .child(label(project.name.clone()).w_full().truncate())
+                    .child(label(project.label.clone()).w_full().truncate())
                     .child(
                         hint(project_path_label(&project.root), cx)
                             .w_full()
@@ -76,7 +92,7 @@ impl ListDelegate for ProjectPicker {
         Some(
             ListItem::new(ix.row)
                 .rounded_md()
-                .child(control!(format!("project/{}", project.name), row)),
+                .child(control!(format!("project/{}", project.label), row)),
         )
     }
 
@@ -86,7 +102,7 @@ impl ListDelegate for ProjectPicker {
         cx: &mut Context<ListState<Self>>,
     ) -> impl IntoElement {
         hint(
-            if self.projects.is_empty() {
+            if self.checkouts.is_empty() {
                 "No saved projects"
             } else {
                 "No matching projects"
@@ -104,11 +120,11 @@ impl ListDelegate for ProjectPicker {
     ) -> Task<()> {
         let query = query.to_lowercase();
         self.matches = self
-            .projects
+            .checkouts
             .iter()
             .enumerate()
             .filter_map(|(index, project)| {
-                (project.name.to_lowercase().contains(&query)
+                (project.label.to_lowercase().contains(&query)
                     || project
                         .root
                         .to_string_lossy()
@@ -171,9 +187,8 @@ impl Desktop {
         if self
             .settings
             .read(cx)
-            .saved_projects()
-            .iter()
-            .any(|project| project.root == path)
+            .saved_checkout_project(path)
+            .is_some()
         {
             path.into()
         } else {
@@ -185,10 +200,8 @@ impl Desktop {
         let root = self.launch_checkout(cx);
         self.settings
             .read(cx)
-            .saved_projects()
-            .iter()
-            .find(|project| project.root == root)
-            .map(|project| project.name.clone())
+            .saved_checkout_project(&root)
+            .map(|project| checkout_label(project, &root))
             .or_else(|| {
                 root.file_name()
                     .map(|name| name.to_string_lossy().into_owned())
@@ -285,13 +298,24 @@ impl Desktop {
         self.model_picker = None;
         self.mcp_status = None;
         self.launch_workspace.close_picker();
-        let projects = self.settings.read(cx).saved_projects().to_vec();
+        let checkouts: Vec<_> = self
+            .settings
+            .read(cx)
+            .saved_projects()
+            .iter()
+            .flat_map(|project| {
+                project.checkouts().map(|root| ProjectCheckout {
+                    label: checkout_label(project, root),
+                    root: root.clone(),
+                })
+            })
+            .collect();
         let selected = self.launch_checkout(cx);
         let list = cx.new(|cx| {
-            let matches = (0..projects.len()).collect();
+            let matches = (0..checkouts.len()).collect();
             let mut state = ListState::new(
                 ProjectPicker {
-                    projects,
+                    checkouts,
                     selected,
                     matches,
                 },
@@ -310,7 +334,7 @@ impl Desktop {
                 ListEvent::Confirm(ix) => {
                     let picker = list.read(cx).delegate();
                     if let Some(index) = picker.matches.get(ix.row) {
-                        view.choose_checkout(picker.projects[*index].root.clone(), window, cx);
+                        view.choose_checkout(picker.checkouts[*index].root.clone(), window, cx);
                     }
                 }
                 ListEvent::Cancel => view.close_project_picker(window, cx),
@@ -340,24 +364,25 @@ impl Desktop {
         if self.checkout_browse.is_some() {
             return;
         }
-        let checkout = pick_checkout(cx);
+        let checkouts = pick_checkouts(save, cx);
         self.checkout_browse = Some(cx.spawn_in(window, async move |view, cx| {
-            let result = checkout.await;
+            let result = checkouts.await;
             let _ = view.update_in(cx, |view, window, cx| {
                 view.checkout_browse = None;
                 match result {
-                    Ok(Some(root)) => {
-                        if save
-                            && let Err(error) = view
-                                .settings
-                                .update(cx, |settings, cx| settings.save_project(root.clone(), cx))
-                        {
-                            view.report_error(format!("{error:#}"), cx);
-                        } else {
-                            view.choose_checkout(root, window, cx);
+                    Ok(paths) => {
+                        if let Some(root) = paths.first() {
+                            if save
+                                && let Err(error) = view
+                                    .settings
+                                    .update(cx, |settings, cx| settings.save_project(&paths, cx))
+                            {
+                                view.report_error(format!("{error:#}"), cx);
+                            } else {
+                                view.choose_checkout(root.clone(), window, cx);
+                            }
                         }
                     }
-                    Ok(None) => (),
                     Err(error) => view.report_error(format!("{error:#}"), cx),
                 }
                 cx.notify();

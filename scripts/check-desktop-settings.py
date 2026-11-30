@@ -150,32 +150,44 @@ def check_projects(executable, root, env):
     root = root.resolve()
     state = root / "state"
     first, second, local = (root / name for name in ("atlas", "beacon ", "local "))
-    for checkout in (first, second, local):
+    api, docs, desktop = (root / name for name in ("api", "docs", "desktop"))
+    for checkout in (first, second, local, api, docs, desktop):
         subprocess.run(["git", "init", "-qb", "main", checkout], check=True)
     nested = first / "nested"
     nested.mkdir()
     env = dict(env, HUGGLER_CODEX=str(ROOT / "tests/fixtures/context-provider.py"))
     run_window(executable, state, [
         {"above": ["Choose project", "First message"]},
-        {"click": "Choose project"}, {"next_file_selection": [str(nested)]}, {"click": "Add project"},
-        {"see": "Choose workspace"}, {"click": "Choose project"}, {"see": "project/atlas"},
-        {"next_file_selection": [str(first)]}, {"click": "Add project"},
-        {"see": "Choose workspace"}, {"click": "Choose project"},
+        {"click": "Choose project"}, {"next_file_selection": [str(nested), str(api), str(first)]}, {"click": "Add project"},
+        {"see": "Choose workspace"}, {"click": "Choose project"}, {"see": "project/atlas / api"},
+        {"next_file_selection": [str(desktop), str(api)]}, {"click": "Add project"},
+        {"see": "Choose workspace"}, {"click": "Choose project"}, {"see": "project/atlas / desktop"},
         {"next_file_selection": [str(second)]}, {"click": "Add project"},
         {"click": "Choose project"}, {"see": "project/beacon "}, {"key": "escape"},
         {"click": "Settings"}, {"click": "Projects"}, {"click": "Rename project/atlas"},
         {"key": "cmd-a"}, {"type": "Atlas App"}, {"key": "enter"},
         {"see": "Rename project/Atlas App"},
+        {"next_file_selection": [str(docs), str(second)]},
+        {"click": "Attach repositories/Atlas App"},
+        {"contains": "already belongs to beacon"},
+        {"absent": f"Detach repository/{docs}"},
+        {"next_file_selection": [str(docs)]}, {"click": "Attach repositories/Atlas App"},
+        {"see": f"Detach repository/{docs}"},
+        {"click": f"Detach repository/{docs}"}, {"absent": f"Detach repository/{docs}"},
     ], env)
     projects = json.loads((state / "preferences.json").read_text())["projects"]
-    assert projects == [{"name": "Atlas App", "root": str(first)}, {"name": "beacon ", "root": str(second)}]
+    assert projects == [
+        {"name": "Atlas App", "root": str(first), "repositories": [str(api), str(desktop)]},
+        {"name": "beacon ", "root": str(second)},
+    ]
+    assert docs.is_dir()
 
     run_window(executable, state, [
-        {"resize": [640, 440]}, {"click": "Choose project"}, {"see": "project/Atlas App"},
-        {"type": "BEACON"}, {"absent": "project/Atlas App"}, {"see": "project/beacon "}, {"key": "enter"},
+        {"resize": [640, 440]}, {"click": "Choose project"}, {"see": "project/Atlas App / api"},
+        {"type": "BEACON"}, {"absent": "project/Atlas App / api"}, {"see": "project/beacon "}, {"key": "enter"},
         {"absent": "project/beacon "}, {"click": "First message"}, {"type": "Reuse Beacon"},
         {"click": "Send first message"}, {"see": "Codex/reply Reuse Beacon"},
-        {"key": "cmd-shift-n"}, {"click": "Choose project"}, {"click": "project/Atlas App"},
+        {"key": "cmd-shift-n"}, {"click": "Choose project"}, {"click": "project/Atlas App / api"},
         {"click": "Conversation name"}, {"type": "Reuse Atlas"}, {"click": "Open conversation"},
         {"see": "Ready/Reuse Atlas/New conversation"},
         {"click": "Settings"}, {"click": "Projects"}, {"click": "Remove project/Atlas App"},
@@ -186,7 +198,7 @@ def check_projects(executable, root, env):
     ], env)
     with sqlite3.connect(state / "huggler.sqlite3") as db:
         roots = dict(db.execute("SELECT thread.name, project.root FROM thread JOIN project ON thread.project = project.id"))
-        assert roots == {"Reuse Beacon": str(second), "Reuse Atlas": str(first), "One-time checkout": str(local)}
+        assert roots == {"Reuse Beacon": str(second), "Reuse Atlas": str(api), "One-time checkout": str(local)}
     assert first.is_dir()
     assert json.loads((state / "preferences.json").read_text())["projects"] == [
         {"name": "beacon ", "root": str(second)},

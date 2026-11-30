@@ -6,6 +6,8 @@ pub(crate) struct SavedProject {
     pub name: String,
     pub root: PathBuf,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repositories: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<ProjectAction>,
 }
 
@@ -25,12 +27,20 @@ impl SavedProject {
         Self {
             name,
             root,
+            repositories: Vec::new(),
             actions: Vec::new(),
         }
     }
+
+    pub(crate) fn checkouts(&self) -> impl Iterator<Item = &PathBuf> {
+        std::iter::once(&self.root).chain(&self.repositories)
+    }
 }
 
-pub(crate) fn pick_checkout(cx: &mut App) -> impl Future<Output = Result<Option<PathBuf>>> + use<> {
+pub(crate) fn pick_checkouts(
+    multiple: bool,
+    cx: &mut App,
+) -> impl Future<Output = Result<Vec<PathBuf>>> + use<> {
     let executor = cx.background_executor().clone();
     #[cfg(all(feature = "qualification", target_os = "macos"))]
     let scripted = crate::qualification::take_file_selection(cx);
@@ -40,27 +50,41 @@ pub(crate) fn pick_checkout(cx: &mut App) -> impl Future<Output = Result<Option<
         cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
-            multiple: false,
-            prompt: Some("Choose Git checkout".into()),
+            multiple,
+            prompt: Some(
+                if multiple {
+                    "Choose Git checkouts"
+                } else {
+                    "Choose Git checkout"
+                }
+                .into(),
+            ),
         })
     });
     async move {
         let paths = match choice {
             Some(choice) => choice.await??,
             None => scripted,
-        };
-        let Some(path) = paths.and_then(|paths| paths.into_iter().next()) else {
-            return Ok(None);
-        };
+        }
+        .unwrap_or_default();
         executor
             .spawn(async move {
-                let root = git::checkout_root(&path)
-                    .and_then(|root| Ok(root.canonicalize()?))
-                    .with_context(|| {
-                        format!("Could not open a Git checkout at {}", path.display())
-                    })?;
-                ensure!(root.to_str().is_some(), "Git checkout path requires UTF-8");
-                Ok(Some(root))
+                let mut roots = Vec::new();
+                for path in paths
+                    .into_iter()
+                    .take(if multiple { usize::MAX } else { 1 })
+                {
+                    let root = git::checkout_root(&path)
+                        .and_then(|root| Ok(root.canonicalize()?))
+                        .with_context(|| {
+                            format!("Could not open a Git checkout at {}", path.display())
+                        })?;
+                    ensure!(root.to_str().is_some(), "Git checkout path requires UTF-8");
+                    if !roots.contains(&root) {
+                        roots.push(root);
+                    }
+                }
+                Ok(roots)
             })
             .await
     }
@@ -71,18 +95,16 @@ impl Settings {
         &self.prefs.projects
     }
 
-    pub(crate) fn checkout_project(&self, checkout: &Path) -> Option<&SavedProject> {
+    pub(crate) fn saved_checkout_project(&self, checkout: &Path) -> Option<&SavedProject> {
         self.prefs
             .projects
             .iter()
-            .find(|project| project.root == checkout)
-            .or_else(|| {
-                let root = self.prefs.worktree_projects.get(checkout)?;
-                self.prefs
-                    .projects
-                    .iter()
-                    .find(|project| project.root == *root)
-            })
+            .find(|project| project.checkouts().any(|path| path == checkout))
+    }
+
+    pub(crate) fn checkout_project(&self, checkout: &Path) -> Option<&SavedProject> {
+        self.saved_checkout_project(checkout)
+            .or_else(|| self.saved_checkout_project(self.prefs.worktree_projects.get(checkout)?))
     }
 
     pub(crate) fn save_worktree_project(
@@ -96,17 +118,55 @@ impl Settings {
         self.persist_projects(prefs, cx)
     }
 
-    pub(crate) fn save_project(&mut self, root: PathBuf, cx: &mut Context<Self>) -> Result<()> {
-        if self
-            .prefs
-            .projects
-            .iter()
-            .any(|project| project.root == root)
-        {
+    pub(crate) fn save_project(
+        &mut self,
+        checkouts: &[PathBuf],
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let Some((root, repositories)) = checkouts.split_first() else {
             return Ok(());
+        };
+        // The native picker controls selection order. Reuse an existing
+        // project regardless of which of its checkouts was returned first.
+        let owner = checkouts
+            .iter()
+            .find_map(|path| self.saved_checkout_project(path))
+            .map(|project| project.root.clone());
+        if let Some(owner) = owner {
+            return self.attach_repositories(&owner, checkouts, cx);
         }
         let mut prefs = self.prefs.clone();
-        prefs.projects.push(SavedProject::new(root));
+        let mut project = SavedProject::new(root.clone());
+        project.repositories = repositories.to_vec();
+        prefs.projects.push(project);
+        self.persist_projects(prefs, cx)
+    }
+
+    fn attach_repositories(
+        &mut self,
+        root: &Path,
+        repositories: &[PathBuf],
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let mut prefs = self.prefs.clone();
+        let project = prefs
+            .projects
+            .iter_mut()
+            .find(|project| project.root == root)
+            .context("This project was removed. Add it again to attach repositories.")?;
+        let previous_count = project.repositories.len();
+        for path in repositories {
+            if project.checkouts().any(|checkout| checkout == path) {
+                continue;
+            }
+            if let Some(owner) = self.saved_checkout_project(path) {
+                anyhow::bail!("{} already belongs to {}.", path.display(), owner.name);
+            }
+            project.repositories.push(path.clone());
+        }
+        if project.repositories.len() == previous_count {
+            return Ok(());
+        }
         self.persist_projects(prefs, cx)
     }
 
@@ -131,23 +191,32 @@ impl Settings {
         }
     }
 
-    fn add_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn choose_repositories(
+        &mut self,
+        project: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.adding_project {
             return;
         }
         self.adding_project = true;
         self.error = None;
-        let checkout = pick_checkout(cx);
+        let checkouts = pick_checkouts(true, cx);
         cx.spawn_in(window, async move |view, cx| {
-            let result = checkout.await;
+            let result = checkouts.await;
             let _ = view.update_in(cx, |view, _, cx| {
                 view.adding_project = false;
                 view.error = result
-                    .and_then(|root| {
-                        if let Some(root) = root {
-                            view.save_project(root, cx)?;
+                    .and_then(|paths| {
+                        if paths.is_empty() {
+                            return Ok(());
                         }
-                        Ok(())
+                        if let Some(root) = project {
+                            view.attach_repositories(&root, &paths, cx)
+                        } else {
+                            view.save_project(&paths, cx)
+                        }
                     })
                     .err()
                     .map(|error| format!("{error:#}"));
@@ -181,22 +250,27 @@ impl Settings {
     }
 
     pub(super) fn projects_panel(&self, cx: &Context<Self>) -> Div {
+        let add_project = Button::new("add-project")
+            .small()
+            .icon(IconName::Plus)
+            .label(if self.adding_project {
+                "Opening picker…"
+            } else {
+                "Add project"
+            })
+            .disabled(self.adding_project)
+            .on_click(
+                cx.listener(|view, _, window, cx| view.choose_repositories(None, window, cx)),
+            );
         v_flex()
             .gap_3()
-            .child(h_flex().justify_end().child(control!(
-                "Add project",
-                Button::new("add-project")
-                    .small()
-                    .icon(IconName::Plus)
-                    .label(if self.adding_project { "Opening checkout…" } else { "Add project" })
-                    .disabled(self.adding_project)
-                    .on_click(cx.listener(|view, _, window, cx| view.add_project(window, cx)))
-            )))
+            .child(
+                h_flex()
+                    .justify_end()
+                    .child(control!("Add project", add_project)),
+            )
             .when(self.prefs.projects.is_empty(), |panel| {
-                panel.child(hint(
-                    "Add a Git checkout to use it in new conversations.",
-                    cx,
-                ))
+                panel.child(hint("Choose one or more Git checkouts for a project.", cx))
             })
             .when(!self.prefs.projects.is_empty(), |panel| {
                 panel.child(
@@ -320,5 +394,52 @@ impl Settings {
             );
         }
         row.child(hint(project.root.display().to_string(), cx).truncate())
+            .children(project.repositories.iter().map(|path| {
+                let root = project.root.clone();
+                let repository = path.clone();
+                h_flex()
+                    .id(SharedString::from(path.to_string_lossy().into_owned()))
+                    .gap_2()
+                    .child(
+                        hint(path.display().to_string(), cx)
+                            .flex_1()
+                            .min_w_0()
+                            .truncate(),
+                    )
+                    .child(control!(
+                        format!("Detach repository/{}", path.display()),
+                        Button::new("detach-repository")
+                            .small()
+                            .ghost()
+                            .label("Detach")
+                            .tooltip("Detach repository")
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                let mut prefs = view.prefs.clone();
+                                if let Some(project) = prefs
+                                    .projects
+                                    .iter_mut()
+                                    .find(|project| project.root == root)
+                                {
+                                    project.repositories.retain(|path| *path != repository);
+                                    let _ = view.persist_projects(prefs, cx);
+                                }
+                            }))
+                    ))
+            }))
+            .child(h_flex().child(control!(
+                format!("Attach repositories/{}", project.name),
+                Button::new("attach-repositories")
+                    .small()
+                    .ghost()
+                    .icon(IconName::Plus)
+                    .label("Attach repositories")
+                    .disabled(self.adding_project)
+                    .on_click(cx.listener({
+                        let root = project.root.clone();
+                        move |view, _, window, cx| {
+                            view.choose_repositories(Some(root.clone()), window, cx);
+                        }
+                    }))
+            )))
     }
 }

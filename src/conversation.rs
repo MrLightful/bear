@@ -1066,7 +1066,7 @@ impl Desktop {
             .read(cx)
             .saved_projects()
             .iter()
-            .map(|project| project.root.clone())
+            .flat_map(|project| project.checkouts().cloned())
             .collect();
         let scratch_root = self.scratch_root.clone();
         let state = self
