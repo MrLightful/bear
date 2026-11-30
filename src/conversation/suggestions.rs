@@ -436,7 +436,7 @@ impl Menu {
                     .map(|command| Choice {
                         label: command.into(),
                         icon: IconName::PanelRightOpen,
-                        detail: "Open side chat".into(),
+                        detail: "Start a new side chat".into(),
                         replacement: format!("{command} "),
                     }),
             );

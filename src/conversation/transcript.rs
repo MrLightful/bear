@@ -170,13 +170,9 @@ impl Desktop {
                                 &request,
                                 option.clone(),
                             );
-                            if let Some(parent) = side_chat::side_chat_parent(&thread) {
+                            if side_chat::is_side_chat(&thread) {
                                 if let Err(error) = result {
-                                    view.set_side_error(
-                                        &ThreadId(parent.to_owned()),
-                                        error.to_string(),
-                                        cx,
-                                    );
+                                    view.set_side_error(&thread, error.to_string(), cx);
                                 }
                             } else {
                                 let result = result.and_then(|_| view.refresh(cx));
