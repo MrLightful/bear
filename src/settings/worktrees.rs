@@ -55,7 +55,7 @@ fn inventory(runtime: &Huggler, prefs: &Preferences, managed_root: &Path) -> Res
     let roots = prefs
         .projects
         .iter()
-        .map(|project| &project.root)
+        .flat_map(|project| project.checkouts())
         .chain(prefs.worktree_projects.values())
         .chain(checkouts.keys());
     let mut managed = Vec::new();
