@@ -63,10 +63,17 @@ impl Desktop {
         } else {
             let root = source.1.clone();
             let command = command.to_owned();
+            let runtime = self.runtime.clone();
             if let Err(error) = cx.open_window(WindowOptions::default(), move |window, cx| {
                 window.set_window_title("MCP authentication");
-                let shell = super::terminal::TerminalView::start(&root, Some(&command), window, cx)
-                    .map_err(|error| format!("{error:#}"));
+                let shell = super::terminal::TerminalView::start(
+                    &runtime,
+                    &root,
+                    Some(&command),
+                    window,
+                    cx,
+                )
+                .map_err(|error| format!("{error:#}"));
                 if let Ok(shell) = &shell {
                     shell.read(cx).focus(window);
                 }

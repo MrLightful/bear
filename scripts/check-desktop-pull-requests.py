@@ -467,11 +467,11 @@ def check_settlement(binary, state, checkout, env, fixture, pr):
     assert_settled(False)
     # Exercise the actual preference control and its persisted opt-out.
     show(pr, {"click": "Settings"}, {"click": "General"},
-         {"click": "Auto-settle merged PRs"})
+         {"click": "Auto-archive merged PRs"})
     assert json.loads(preferences.read_text())["autoSettleMergedPrs"] is True
 
     for change in ("edit", "switch"):
-        show(dict(merged, fixture_change=change), {"see": "Merged"}, {"absent": "section/Settled/2"})
+        show(dict(merged, fixture_change=change), {"see": "Merged"}, {"absent": "section/Archived/2"})
         assert "fixture_change" not in json.loads(fixture.read_text())
         assert_settled(False)
         (checkout / "new-work.txt").unlink(missing_ok=True)
@@ -479,10 +479,10 @@ def check_settlement(binary, state, checkout, env, fixture, pr):
 
     show(dict(pr, state="CLOSED"), {"see": "PR closed"})
     assert_settled(False)
-    show(merged, {"see": "section/Settled/2"})
+    show(merged, {"see": "section/Archived/2"})
     assert_settled(True)
     show(pr, {"click": "Settings"}, {"click": "General"},
-         {"click": "Auto-settle merged PRs"})
+         {"click": "Auto-archive merged PRs"})
     assert json.loads(preferences.read_text())["autoSettleMergedPrs"] is False
     with sqlite3.connect(state / "huggler.sqlite3") as db:
         db.execute("UPDATE thread SET settled=0")

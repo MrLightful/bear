@@ -469,6 +469,80 @@ impl Desktop {
         view
     }
 
+    fn checkout_unavailable_for(&self, thread: &ThreadId) -> bool {
+        !self.workspaces[thread].root.is_dir()
+            || self
+                .runtime
+                .thread_checkout_is_archived(thread)
+                .unwrap_or(false)
+    }
+
+    fn has_running_workspace_terminal(&self, thread: &ThreadId, cx: &App) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            let Ok(root) = self.runtime.thread_checkout(thread) else {
+                return false;
+            };
+            self.workspaces.values().any(|workspace| {
+                workspace.root.starts_with(&root) && workspace.terminal.has_running_terminal(cx)
+            })
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (thread, cx);
+            false
+        }
+    }
+
+    fn dispatch_archive_action(
+        &mut self,
+        thread: ThreadId,
+        action: Action,
+        cx: &mut Context<Self>,
+    ) {
+        let automatic = matches!(
+            &action,
+            Action::ArchiveConversation {
+                merged_tip: Some(_)
+            }
+        );
+        if matches!(&action, Action::ArchiveConversation { .. })
+            && self.has_running_workspace_terminal(&thread, cx)
+        {
+            if !automatic {
+                self.report_error(
+                    "Close the running workspace terminal before archiving.".into(),
+                    cx,
+                );
+            }
+            return;
+        }
+        let runtime = self.runtime.clone();
+        let task = self.executor.spawn_blocking(move || {
+            runtime
+                .dispatch(Command {
+                    id: CommandId(Uuid::new_v4().to_string()),
+                    thread_id: thread,
+                    action,
+                })
+                .map(|_| ())
+        });
+        cx.spawn(async move |view, cx| {
+            let result = task
+                .await
+                .unwrap_or_else(|error| Err(huggler::Error::Worker(error.to_string())));
+            let _ = view.update(cx, |view, cx| {
+                if let Some(current) = &view.current {
+                    view.checkout_unavailable = view.checkout_unavailable_for(&current.id);
+                }
+                if !automatic || !matches!(result, Err(huggler::Error::Busy)) {
+                    view.report(result, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     fn report(&mut self, result: huggler::Result<()>, cx: &mut Context<Self>) {
         if let Err(error) = result {
             self.report_error(error.to_string(), cx);
@@ -596,7 +670,7 @@ impl Desktop {
             .show_chat();
         if self.current.as_ref().is_some_and(|thread| thread.id == id) {
             self.focus_workspace(window, cx);
-            self.checkout_unavailable = !self.workspaces[&id].root.is_dir();
+            self.checkout_unavailable = self.checkout_unavailable_for(&id);
             self.watch_pull_request(cx);
             return Ok(());
         }
@@ -611,7 +685,7 @@ impl Desktop {
         self.command_log = None;
         self.expanded_activity.clear();
         self.full_messages.clear();
-        self.checkout_unavailable = !self.workspaces[&id].root.is_dir();
+        self.checkout_unavailable = self.checkout_unavailable_for(&id);
         self.prompt = self.workspaces[&id].draft.clone();
         self.suggestions = Default::default();
         self.model_picker = None;
@@ -835,11 +909,7 @@ impl Desktop {
                     .iter()
                     .any(|item| &item.message.id == id)
             });
-            if thread.latest_run.as_ref().map(|r| (&r.id, r.status))
-                != old.latest_run.as_ref().map(|r| (&r.id, r.status))
-            {
-                self.checkout_unavailable = !self.workspaces[&thread.id].root.is_dir();
-            }
+            self.checkout_unavailable = self.checkout_unavailable_for(&thread.id);
             let previous_sequence = old.history.sequence;
             self.current = Some(thread);
             self.refresh_traces(Some(previous_sequence));
@@ -1328,10 +1398,10 @@ impl Desktop {
             return Ok(());
         }
         if thread.foreground_run.is_none() && thread.queued_count == 0 {
-            let root = &self.workspaces[&thread.id].root;
-            self.checkout_unavailable = !root.is_dir();
-            if self.checkout_unavailable {
-                // Keep the draft while the user restores the checkout.
+            let archived = self.runtime.thread_checkout_is_archived(&thread.id)?;
+            self.checkout_unavailable = archived || !self.workspaces[&thread.id].root.is_dir();
+            if self.checkout_unavailable && !archived {
+                // Keep the draft when the checkout was removed outside Bear.
                 cx.notify();
                 return Ok(());
             }

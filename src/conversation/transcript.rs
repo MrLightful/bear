@@ -462,7 +462,36 @@ impl Desktop {
                 .filter(|(_, error)| error.after.is_none())
                 .map(|error| error_row(error, cx)),
         );
-        if self.checkout_unavailable {
+        if self.checkout_unavailable
+            && self
+                .runtime
+                .thread_checkout_is_archived(&thread.id)
+                .unwrap_or(false)
+        {
+            let id = thread.id.clone();
+            let reopen = control!(
+                "Reopen conversation",
+                Button::new("reopen-archived-conversation")
+                    .label("Reopen conversation")
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.dispatch_archive_action(
+                            id.clone(),
+                            Action::SetSettled { settled: false },
+                            cx,
+                        );
+                    }))
+            );
+            tail.push(
+                v_flex()
+                    .w(response_width)
+                    .gap_2()
+                    .child(hint(
+                        "Reopen to restore the workspace and continue this conversation.",
+                        cx,
+                    ))
+                    .child(h_flex().child(reopen)),
+            );
+        } else if self.checkout_unavailable {
             tail.push(
                 v_flex()
                     .w(response_width)

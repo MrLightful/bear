@@ -140,7 +140,7 @@ pub(super) enum Section {
     Attention,
     Ready,
     Working,
-    Settled,
+    Archived,
     Stash,
 }
 
@@ -150,7 +150,7 @@ impl Section {
             Self::Attention => "Needs attention",
             Self::Ready => "Ready",
             Self::Working => "Working",
-            Self::Settled => "Settled",
+            Self::Archived => "Archived",
             Self::Stash => "Stash",
         }
     }
@@ -160,7 +160,7 @@ impl Section {
             Self::Attention => (IconName::TriangleAlert, 0x9a470c, 0xf6aa61),
             Self::Ready => (IconName::ArrowRight, 0x177243, 0x63ce91),
             Self::Working => (IconName::LoaderCircle, 0x285eaa, 0x7fb3ff),
-            Self::Settled => (IconName::Check, 0x5d6576, 0xaaa7bc),
+            Self::Archived => (IconName::Check, 0x5d6576, 0xaaa7bc),
             Self::Stash => {
                 return Icon::new(IconName::Inbox)
                     .small()
@@ -184,7 +184,7 @@ fn activity(thread: &ConversationSummary, stashed: bool) -> (Section, &'static s
         return (Section::Stash, "Stashed");
     }
     if thread.settled {
-        return (Section::Settled, "Settled");
+        return (Section::Archived, "Archived");
     }
     match thread.status {
         Some(RunStatus::Failed) => (Section::Attention, "Run failed"),
@@ -251,7 +251,7 @@ impl Desktop {
             Section::Ready,
             Section::Working,
             Section::Stash,
-            Section::Settled,
+            Section::Archived,
         ] {
             // Keep the space above the lower groups even when Working is empty.
             if section == Section::Working {
@@ -378,7 +378,7 @@ impl Desktop {
                 )
             });
         let settled = thread.settled;
-        let action = if settled { "Unsettle" } else { "Settle" };
+        let action = if settled { "Reopen" } else { "Archive" };
         let group = "conversation-row";
         let enabled = settled
             || (!thread.needs_approval
@@ -434,15 +434,12 @@ impl Desktop {
                 .disabled(!enabled)
                 .on_click(cx.listener(move |view, _, _, cx| {
                     cx.stop_propagation();
-                    let result = view
-                        .runtime
-                        .dispatch(Command {
-                            id: CommandId(Uuid::new_v4().to_string()),
-                            thread_id: target.clone(),
-                            action: Action::SetSettled { settled: !settled },
-                        })
-                        .map(|_| ());
-                    view.report(result, cx);
+                    let action = if settled {
+                        Action::SetSettled { settled: false }
+                    } else {
+                        Action::ArchiveConversation { merged_tip: None }
+                    };
+                    view.dispatch_archive_action(target.clone(), action, cx);
                 }))
         );
         control!(

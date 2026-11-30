@@ -179,11 +179,14 @@ impl Desktop {
                                 thread: Some(target),
                                 root,
                             };
-                            checkout.has_current_merged_pr().await.then_some(sequence)
+                            checkout
+                                .current_merged_pr_tip()
+                                .await
+                                .map(|tip| (sequence, tip))
                         })
                         .await
                         .unwrap_or(None);
-                    if let Some(sequence) = checked_sequence
+                    if let Some((sequence, tip)) = checked_sequence
                         && view
                             .update(cx, |view, cx| {
                                 if view.settings.read(cx).preferences().auto_settle_merged_prs
@@ -199,15 +202,13 @@ impl Desktop {
                                         .detail(&id, None, "", 1)
                                         .is_ok_and(|thread| thread.history.sequence == sequence)
                                 {
-                                    // Busy means work arrived after the list snapshot; retry next poll.
-                                    if let Err(error) = view.runtime.dispatch(Command {
-                                        id: CommandId(Uuid::new_v4().to_string()),
-                                        thread_id: id,
-                                        action: Action::SetSettled { settled: true },
-                                    }) && !matches!(error, huggler::Error::Busy)
-                                    {
-                                        view.report(Err(error), cx);
-                                    }
+                                    view.dispatch_archive_action(
+                                        id,
+                                        Action::ArchiveConversation {
+                                            merged_tip: Some(tip),
+                                        },
+                                        cx,
+                                    );
                                 }
                             })
                             .is_err()
