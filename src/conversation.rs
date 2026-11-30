@@ -102,7 +102,7 @@ struct Workspace {
     traces: traces::Traces,
     draft: Entity<InputState>,
     queue: queue::MessageQueue,
-    side_chat: Option<side_chat::SideChat>,
+    side_chats: side_chat::SideChats,
     attachments: Attachments,
     errors: Vec<ConversationError>,
     questions: HashMap<huggler::RequestId, Entity<Questions>>,
@@ -618,11 +618,7 @@ impl Desktop {
         self.launch_workspace.close_picker();
         self.current = Some(snapshot);
         self.side_chat_updates = None;
-        self.restore_side_chat(&id, window, cx);
-        if self.workspace_tab == WorkspaceTab::SideChat && self.workspaces[&id].side_chat.is_none()
-        {
-            self.workspace_tab = WorkspaceTab::Changes;
-        }
+        self.restore_side_chats(&id, window, cx);
         self.refresh_traces(None);
         self.pull_request = None;
         self.watch_pull_request(cx);
@@ -777,7 +773,7 @@ impl Desktop {
                     traces: traces::Traces::default(),
                     draft,
                     queue: queue::MessageQueue::default(),
-                    side_chat: None,
+                    side_chats: Default::default(),
                     attachments: Attachments::default(),
                     errors: Vec::new(),
                     questions: HashMap::new(),
@@ -1317,7 +1313,7 @@ impl Desktop {
                 self.open_side_chat(prompt, window, cx);
             } else if let Some(references) = attachments.side_chat_references(&text) {
                 let parent = thread.id.clone();
-                self.reveal_side_chat(&parent, window, cx);
+                self.new_side_chat(&parent, window, cx);
                 self.prompt
                     .update(cx, |input, cx| input.set_value(references, window, cx));
             } else {
@@ -1590,28 +1586,19 @@ impl Desktop {
                     WorkspaceTab::SideChat,
                 ]
                 .into_iter()
-                .filter(|tab| {
-                    *tab != WorkspaceTab::SideChat
-                        || self
-                            .current
-                            .as_ref()
-                            .is_some_and(|thread| self.workspaces[&thread.id].side_chat.is_some())
-                })
                 .map(|tab| {
                     let label = tab.label();
                     let needs_attention = tab == WorkspaceTab::SideChat
-                        && self.current.as_ref().is_some_and(|thread| {
-                            let id = side_chat::thread_id(&thread.id);
-                            self.threads.iter().any(|summary| {
-                                summary.id == id && side_chat::needs_attention(summary)
-                            })
-                        });
+                        && self
+                            .current
+                            .as_ref()
+                            .is_some_and(|thread| self.side_chat_needs_input(&thread.id));
                     control!(
                         format!("{label} tab"),
                         Button::new(label)
                             .label(label)
                             .when(needs_attention, |button| button
-                                .icon(IconName::TriangleAlert)
+                                .icon(sidebar::Section::Attention.icon(cx))
                                 .tooltip("Side chat needs input"))
                             .ghost()
                             .small()
@@ -1629,7 +1616,7 @@ impl Desktop {
                                     let workspace = &view.workspaces[&thread.id];
                                     tab.refresh(workspace, cx);
                                     if tab == WorkspaceTab::SideChat
-                                        && let Some(side) = &workspace.side_chat
+                                        && let Some(side) = workspace.side_chats.active()
                                     {
                                         side.draft.focus_handle(cx).focus(window);
                                     }

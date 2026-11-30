@@ -1,19 +1,24 @@
 use super::*;
+use gpui_component::{
+    Side,
+    menu::{PopupMenu, PopupMenuItem},
+    popover::Popover,
+};
 use huggler::{ForkMode, RequestId, Role, RunStatus};
 
 const ID_PREFIX: &str = "bear-side-chat:";
+const MULTIPLE_ID_PREFIX: &str = "bear-side-chat-v2:";
 const HISTORY_LIMIT: usize = 100;
 pub(super) const COMMANDS: [&str; 2] = ["/btw", "/side"];
-
-pub(super) fn thread_id(parent: &ThreadId) -> ThreadId {
-    ThreadId(format!("{ID_PREFIX}{}", parent.0))
-}
 
 pub(super) fn is_side_chat(id: &ThreadId) -> bool {
     side_chat_parent(id).is_some()
 }
 
 pub(super) fn side_chat_parent(id: &ThreadId) -> Option<&str> {
+    if let Some(encoded) = id.0.strip_prefix(MULTIPLE_ID_PREFIX) {
+        return encoded.split_once(':').map(|(_, parent)| parent);
+    }
     id.0.strip_prefix(ID_PREFIX)
 }
 
@@ -29,7 +34,41 @@ pub(super) fn command_prompt(text: &str) -> Option<&str> {
         .then(|| text[end..].trim_start())
 }
 
+#[derive(Default)]
+pub(super) struct SideChats {
+    open: Vec<SideChat>,
+    active: usize,
+    menu: Option<Entity<PopupMenu>>,
+}
+
+impl SideChats {
+    pub(super) fn active(&self) -> Option<&SideChat> {
+        self.open.get(self.active)
+    }
+
+    fn active_mut(&mut self) -> Option<&mut SideChat> {
+        self.open.get_mut(self.active)
+    }
+
+    fn index_of(&self, id: &ThreadId) -> Option<usize> {
+        self.open.iter().position(|side| &side.id == id)
+    }
+
+    fn push(&mut self, side: SideChat) -> usize {
+        self.open.push(side);
+        self.open.len() - 1
+    }
+
+    fn remove_active(&mut self) -> usize {
+        self.open.remove(self.active);
+        self.active.min(self.open.len().saturating_sub(1))
+    }
+}
+
 pub(super) struct SideChat {
+    id: ThreadId,
+    name: String,
+    saved: bool,
     pub(super) draft: Entity<InputState>,
     detail: Option<ConversationDetail>,
     questions: HashMap<RequestId, Entity<Questions>>,
@@ -38,17 +77,36 @@ pub(super) struct SideChat {
     error: Option<String>,
 }
 
+struct SideChatMenuEntry {
+    id: ThreadId,
+    label: String,
+    selected: bool,
+    pending: bool,
+}
+
 impl Desktop {
-    pub(super) fn ensure_side_chat(
+    fn side_chat_summaries<'a>(
+        &'a self,
+        parent: &'a ThreadId,
+    ) -> impl Iterator<Item = &'a ConversationSummary> {
+        self.threads
+            .iter()
+            .filter(move |summary| side_chat_parent(&summary.id) == Some(parent.0.as_str()))
+    }
+
+    pub(super) fn side_chat_needs_input(&self, parent: &ThreadId) -> bool {
+        self.side_chat_summaries(parent).any(needs_attention)
+    }
+
+    fn add_side_chat(
         &mut self,
         parent: &ThreadId,
+        id: ThreadId,
+        name: String,
+        saved: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let side = &mut self.workspaces.get_mut(parent).unwrap().side_chat;
-        if side.is_some() {
-            return;
-        }
+    ) -> usize {
         let draft = cx.new(|cx| {
             InputState::new(window, cx)
                 .auto_grow(2, 5)
@@ -60,55 +118,151 @@ impl Desktop {
             }
         })
         .detach();
-        *side = Some(SideChat {
-            draft,
-            detail: None,
-            questions: HashMap::new(),
-            bodies: HashMap::new(),
-            scroll: ScrollHandle::new(),
-            error: None,
-        });
+        self.workspaces
+            .get_mut(parent)
+            .unwrap()
+            .side_chats
+            .push(SideChat {
+                id,
+                name,
+                saved,
+                draft,
+                detail: None,
+                questions: HashMap::new(),
+                bodies: HashMap::new(),
+                scroll: ScrollHandle::new(),
+                error: None,
+            })
     }
 
-    pub(super) fn restore_side_chat(
+    pub(super) fn restore_side_chats(
         &mut self,
         parent: &ThreadId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let id = thread_id(parent);
+        self.workspaces.get_mut(parent).unwrap().side_chats.menu = None;
+        let summaries: Vec<_> = self
+            .side_chat_summaries(parent)
+            .filter(|summary| !self.stash.contains(&summary.id))
+            .map(|summary| (summary.id.clone(), summary.name.clone()))
+            .collect();
+        for (id, name) in summaries.into_iter().rev() {
+            if self.workspaces[parent].side_chats.index_of(&id).is_none() {
+                self.add_side_chat(parent, id, name, true, window, cx);
+            }
+        }
         if self.workspaces[parent]
-            .side_chat
-            .as_ref()
-            .is_some_and(|side| side.detail.is_some())
-            || self.threads.iter().any(|summary| summary.id == id)
+            .side_chats
+            .active()
+            .is_some_and(|side| side.saved)
         {
-            self.ensure_side_chat(parent, window, cx);
             self.watch_side_chat(parent, window, cx);
         }
     }
 
-    pub(super) fn reveal_side_chat(
+    fn activate_side_chat(
         &mut self,
         parent: &ThreadId,
+        index: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.ensure_side_chat(parent, window, cx);
+        self.side_chat_updates = None;
+        self.suggestions = Default::default();
+        let sides = &mut self.workspaces.get_mut(parent).unwrap().side_chats;
+        sides.active = index;
+        sides.menu = None;
+        if let Some(side) = sides.active() {
+            side.draft.focus_handle(cx).focus(window);
+            if side.saved {
+                self.watch_side_chat(parent, window, cx);
+            }
+        } else {
+            self.focus_workspace(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn show_side_chat(&mut self, window: &mut Window) {
         self.workspace_tab = WorkspaceTab::SideChat;
         let wide = window.viewport_size().width >= NARROW_VIEWPORT_WIDTH;
         if !self.right_sidebar.is_open(wide) {
             self.right_sidebar.toggle(false);
         }
-        self.workspaces[parent]
-            .side_chat
-            .as_ref()
-            .unwrap()
-            .draft
-            .focus_handle(cx)
-            .focus(window);
+    }
 
-        cx.notify();
+    fn select_side_chat(
+        &mut self,
+        parent: &ThreadId,
+        id: &ThreadId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.current.as_ref().map(|thread| &thread.id) != Some(parent) {
+            return;
+        }
+        let index = match self.workspaces[parent].side_chats.index_of(id) {
+            Some(index) => index,
+            None => {
+                let Some(summary) = self.threads.iter().find(|summary| &summary.id == id) else {
+                    return;
+                };
+                let name = summary.name.clone();
+                if let Err(error) = self.stash.set(id, false) {
+                    self.report_error(format!("Could not reopen side chat. {error}"), cx);
+                    return;
+                }
+                self.add_side_chat(parent, id.clone(), name, true, window, cx)
+            }
+        };
+        self.show_side_chat(window);
+        self.activate_side_chat(parent, index, window, cx);
+    }
+
+    pub(super) fn reveal_side_chat_needing_input(
+        &mut self,
+        parent: &ThreadId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pending_open = self
+            .side_chat_summaries(parent)
+            .find(|summary| needs_attention(summary) && !self.stash.contains(&summary.id))
+            .map(|summary| summary.id.clone());
+        if let Some(id) = pending_open {
+            self.select_side_chat(parent, &id, window, cx);
+        } else {
+            self.show_side_chat(window);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn new_side_chat(
+        &mut self,
+        parent: &ThreadId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = ThreadId(format!(
+            "{MULTIPLE_ID_PREFIX}{}:{}",
+            Uuid::new_v4(),
+            parent.0
+        ));
+        let sides = &self.workspaces[parent].side_chats;
+        let used_names: HashSet<_> = self
+            .side_chat_summaries(parent)
+            .map(|summary| summary.name.as_str())
+            .chain(sides.open.iter().map(|side| side.name.as_str()))
+            .collect();
+        let parent_name = &self.current.as_ref().unwrap().name;
+        let name = (1..)
+            .map(|number| format!("Side chat {number} · {parent_name}"))
+            .find(|name| !used_names.contains(name.as_str()))
+            .unwrap();
+        let index = self.add_side_chat(parent, id, name, false, window, cx);
+        self.show_side_chat(window);
+        self.activate_side_chat(parent, index, window, cx);
     }
 
     pub(super) fn open_side_chat(
@@ -118,46 +272,51 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         let parent = self.current.as_ref().unwrap().id.clone();
-        self.reveal_side_chat(&parent, window, cx);
-        self.suggestions = Default::default();
+        self.new_side_chat(&parent, window, cx);
         if !prompt.is_empty()
             && let Err(error) = self.send_side_message(&parent, prompt, window, cx)
         {
-            let draft = self.workspaces[&parent]
-                .side_chat
-                .as_ref()
-                .unwrap()
-                .draft
-                .clone();
-            if draft.read(cx).value().trim().is_empty() {
-                draft.update(cx, |input, cx| {
-                    input.set_value(prompt.to_owned(), window, cx)
-                });
-            } else {
-                self.set_side_error(&parent, error.to_string(), cx);
-                return;
-            }
-            self.set_side_error(&parent, error.to_string(), cx);
+            let side = self.workspaces[&parent].side_chats.active().unwrap();
+            side.draft.update(cx, |input, cx| {
+                input.set_value(prompt.to_owned(), window, cx)
+            });
+            self.set_side_error(&side.id.clone(), error.to_string(), cx);
         }
         self.prompt
             .update(cx, |input, cx| input.set_value("", window, cx));
         cx.notify();
     }
 
+    fn close_side_chat(&mut self, parent: &ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        let sides = &mut self.workspaces.get_mut(parent).unwrap().side_chats;
+        let Some(side) = sides.active() else {
+            return;
+        };
+        if side.saved
+            && let Err(error) = self.stash.set(&side.id, true)
+        {
+            self.report_error(format!("Could not close side chat. {error}"), cx);
+            return;
+        }
+        let index = sides.remove_active();
+        self.activate_side_chat(parent, index, window, cx);
+    }
+
     pub(super) fn submit_side_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(parent) = self.current.as_ref().map(|thread| thread.id.clone()) else {
             return;
         };
-        let Some(side) = &self.workspaces[&parent].side_chat else {
+        let Some(side) = self.workspaces[&parent].side_chats.active() else {
             return;
         };
+        let id = side.id.clone();
         let draft = side.draft.clone();
         let prompt = draft.read(cx).value();
         if prompt.trim().is_empty() {
             return;
         }
         if let Err(error) = self.send_side_message(&parent, &prompt, window, cx) {
-            self.set_side_error(&parent, error.to_string(), cx);
+            self.set_side_error(&id, error.to_string(), cx);
         } else {
             draft.update(cx, |input, cx| input.set_value("", window, cx));
         }
@@ -170,23 +329,21 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> huggler::Result<()> {
-        let id = thread_id(parent);
         let workspace = &self.workspaces[parent];
         if !workspace.root.is_dir() {
             return Err(huggler::Error::Invalid(
                 "Restore the checkout before sending a side message.".into(),
             ));
         }
-        let side = workspace.side_chat.as_ref().unwrap();
-        // Check storage when there is no snapshot so a failed refresh cannot
-        // cause a second fork attempt after the first prompt was accepted.
-        let exists = side.detail.is_some()
-            || self.threads.iter().any(|summary| summary.id == id)
+        let side = workspace.side_chats.active().unwrap();
+        let id = side.id.clone();
+        let exists = side.saved
             || match self.runtime.detail(&id, None, "", 1) {
                 Ok(_) => true,
                 Err(huggler::Error::NotFound(_)) => false,
                 Err(error) => return Err(error),
             };
+        let name = side.name.clone();
         let enqueue = || Action::Enqueue {
             text: prompt.to_owned(),
         };
@@ -199,7 +356,6 @@ impl Desktop {
                 .as_ref()
                 .filter(|run| run.status == RunStatus::Completed)
                 .map(|run| run.id.clone());
-            let name = format!("Side chat · {}", source.name);
             let instance = source.provider_instance.clone();
             let model = source.model.clone();
             let options = source.model_options.clone();
@@ -219,7 +375,7 @@ impl Desktop {
                 Action::Fork {
                     source: parent.clone(),
                     through,
-                    name,
+                    name: name.clone(),
                     instance,
                     model,
                     mode: ForkMode::Portable,
@@ -239,7 +395,7 @@ impl Desktop {
                     thread_id: id.clone(),
                     action: Action::LaunchModelSelection {
                         project,
-                        name,
+                        name: name.clone(),
                         model,
                         instance,
                         options,
@@ -248,47 +404,59 @@ impl Desktop {
                 enqueue()
             }
         };
-        self.runtime.dispatch(Command {
+        let result = self.runtime.dispatch(Command {
             id: CommandId(Uuid::new_v4().to_string()),
-            thread_id: id,
+            thread_id: id.clone(),
             action,
-        })?;
-        self.watch_side_chat(parent, window, cx);
+        });
+        // A fresh session can be created before its first enqueue succeeds.
+        if result.is_ok() || self.runtime.detail(&id, None, "", 1).is_ok() {
+            let side = self
+                .workspaces
+                .get_mut(parent)
+                .unwrap()
+                .side_chats
+                .active_mut()
+                .unwrap();
+            side.saved = true;
+            self.watch_side_chat(parent, window, cx);
+        }
+        result?;
         Ok(())
     }
 
-    pub(super) fn set_side_error(
-        &mut self,
-        parent: &ThreadId,
-        error: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.workspaces
-            .get_mut(parent)
-            .unwrap()
-            .side_chat
-            .as_mut()
-            .unwrap()
-            .error = Some(error);
-        cx.notify();
+    pub(super) fn set_side_error(&mut self, id: &ThreadId, error: String, cx: &mut Context<Self>) {
+        if let Some(side) = side_chat_parent(id)
+            .and_then(|parent| self.workspaces.get_mut(&ThreadId(parent.to_owned())))
+            .and_then(|workspace| {
+                workspace
+                    .side_chats
+                    .open
+                    .iter_mut()
+                    .find(|side| &side.id == id)
+            })
+        {
+            side.error = Some(error);
+            cx.notify();
+        }
     }
 
     fn refresh_side_chat(
         &mut self,
-        parent: &ThreadId,
+        id: &ThreadId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> huggler::Result<i64> {
-        let detail = self
-            .runtime
-            .detail(&thread_id(parent), None, "", HISTORY_LIMIT)?;
+        let parent = ThreadId(side_chat_parent(id).unwrap().to_owned());
+        let detail = self.runtime.detail(id, None, "", HISTORY_LIMIT)?;
         let side = self
             .workspaces
-            .get_mut(parent)
+            .get_mut(&parent)
             .unwrap()
-            .side_chat
-            .as_mut()
+            .side_chats
+            .active_mut()
             .unwrap();
+        debug_assert_eq!(&side.id, id);
         Questions::reconcile(&mut side.questions, &self.runtime, &detail, window, cx);
         side.bodies.retain(|id, _| {
             detail
@@ -315,24 +483,27 @@ impl Desktop {
     }
 
     fn watch_side_chat(&mut self, parent: &ThreadId, window: &mut Window, cx: &mut Context<Self>) {
-        let mut cursor = match self.refresh_side_chat(parent, window, cx) {
+        let id = self.workspaces[parent]
+            .side_chats
+            .active()
+            .unwrap()
+            .id
+            .clone();
+        let mut cursor = match self.refresh_side_chat(&id, window, cx) {
             Ok(cursor) => cursor,
             Err(error) => {
-                self.set_side_error(parent, error.to_string(), cx);
+                self.set_side_error(&id, error.to_string(), cx);
                 return;
             }
         };
-        let watched_parent = parent.clone();
-        let id = thread_id(parent);
         let runtime = self.runtime.clone();
         let subscription = cx.spawn_in(window, async move |view, cx| {
             loop {
                 let change = runtime.wait_for_change(&id, cursor).await;
                 match view.update_in(cx, |view, window, cx| {
-                    let result =
-                        change.and_then(|_| view.refresh_side_chat(&watched_parent, window, cx));
+                    let result = change.and_then(|_| view.refresh_side_chat(&id, window, cx));
                     if let Err(error) = &result {
-                        view.set_side_error(&watched_parent, error.to_string(), cx);
+                        view.set_side_error(&id, error.to_string(), cx);
                     }
                     result
                 }) {
@@ -344,6 +515,194 @@ impl Desktop {
         self.side_chat_updates = Some(subscription);
     }
 
+    fn side_chat_menu_entries(&self, parent: &ThreadId) -> Vec<SideChatMenuEntry> {
+        let sides = &self.workspaces[parent].side_chats;
+        let summaries: HashMap<_, _> = self
+            .side_chat_summaries(parent)
+            .map(|summary| (&summary.id, summary))
+            .collect();
+        let open = sides
+            .open
+            .iter()
+            .enumerate()
+            .map(|(index, side)| SideChatMenuEntry {
+                id: side.id.clone(),
+                label: side.name.clone(),
+                selected: index == sides.active,
+                pending: summaries
+                    .get(&side.id)
+                    .is_some_and(|summary| needs_attention(summary)),
+            });
+        let closed = self
+            .side_chat_summaries(parent)
+            .filter(|summary| self.stash.contains(&summary.id))
+            .map(|summary| SideChatMenuEntry {
+                id: summary.id.clone(),
+                label: format!("Reopen {}", summary.name),
+                selected: false,
+                pending: needs_attention(summary),
+            });
+        open.chain(closed).collect()
+    }
+
+    fn open_side_chat_menu(
+        &mut self,
+        parent: &ThreadId,
+        keyboard: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let entries = self.side_chat_menu_entries(parent);
+        if entries.is_empty() {
+            return;
+        }
+        let focus = if keyboard {
+            window.focused(cx)
+        } else {
+            self.workspaces[parent]
+                .side_chats
+                .active()
+                .map(|side| side.draft.focus_handle(cx))
+                .or_else(|| Some(self.prompt.focus_handle(cx)))
+        };
+        let view = cx.weak_entity();
+        let menu = PopupMenu::build(window, cx, |menu, _, cx| {
+            let mut menu = menu
+                .check_side(Side::Right)
+                .max_w(px(300.))
+                .max_h(px(300.))
+                .scrollable(true)
+                .when_some(focus, PopupMenu::action_context);
+            for entry in entries {
+                let (view, parent) = (view.clone(), parent.clone());
+                let id = entry.id;
+                menu = menu.item(
+                    PopupMenuItem::new(entry.label)
+                        .checked(entry.selected)
+                        .when(entry.pending, |item| {
+                            item.icon(sidebar::Section::Attention.icon(cx))
+                        })
+                        .on_click(move |_, window, cx| {
+                            let (view, parent, id) = (view.clone(), parent.clone(), id.clone());
+                            // Move focus to the selected draft after the menu restores its trigger focus.
+                            window.defer(cx, move |window, cx| {
+                                let _ = view.update(cx, |view, cx| {
+                                    view.select_side_chat(&parent, &id, window, cx);
+                                });
+                            });
+                        }),
+                );
+            }
+            menu
+        });
+        let target = parent.clone();
+        cx.subscribe(&menu, move |view, _, _: &DismissEvent, cx| {
+            view.workspaces.get_mut(&target).unwrap().side_chats.menu = None;
+            cx.notify();
+        })
+        .detach();
+        menu.focus_handle(cx).focus(window);
+        self.workspaces.get_mut(parent).unwrap().side_chats.menu = Some(menu);
+        cx.notify();
+    }
+
+    fn side_chat_header(&self, parent: &ThreadId, cx: &Context<Self>) -> Div {
+        let sides = &self.workspaces[parent].side_chats;
+        let active = sides.active();
+        let label = active.map_or("Side chats", |side| &side.name).to_owned();
+        let has_chats = active.is_some()
+            || self
+                .side_chat_summaries(parent)
+                .any(|summary| self.stash.contains(&summary.id));
+        let keyboard_parent = parent.clone();
+        let mouse_parent = parent.clone();
+        let selector = Button::new("switch-side-chat")
+            .small()
+            .ghost()
+            .compact()
+            .w_full()
+            .min_w_0()
+            .justify_start()
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .gap_1p5()
+                    .child(div().min_w_0().truncate().child(label))
+                    .child(Icon::new(IconName::ChevronDown).xsmall().flex_shrink_0()),
+            )
+            .tooltip("Switch or reopen a side chat")
+            .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
+                if event.is_keyboard() {
+                    view.open_side_chat_menu(&keyboard_parent, true, window, cx);
+                }
+            }));
+        let picker = Popover::new("side-chat-picker")
+            .appearance(false)
+            .overlay_closable(false)
+            .trigger(selector)
+            .open(sides.menu.is_some())
+            .on_open_change(cx.listener(move |view, open, window, cx| {
+                if *open {
+                    view.open_side_chat_menu(&mouse_parent, false, window, cx);
+                } else {
+                    view.workspaces
+                        .get_mut(&mouse_parent)
+                        .unwrap()
+                        .side_chats
+                        .menu = None;
+                    cx.notify();
+                }
+            }));
+        let picker = if let Some(menu) = &sides.menu {
+            picker.child(menu.clone())
+        } else {
+            picker
+        };
+        let create_parent = parent.clone();
+        let close_parent = parent.clone();
+        h_flex()
+            .min_w_0()
+            .flex_shrink_0()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(div().flex_1().min_w_0().overflow_hidden().map(|slot| {
+                if has_chats {
+                    slot.child(control!("Switch side chat", picker))
+                } else {
+                    slot.px_1p5().child(hint("Side chats", cx).text_sm())
+                }
+            }))
+            .child(control!(
+                "New side chat",
+                Button::new("new-side-chat")
+                    .flex_shrink_0()
+                    .small()
+                    .ghost()
+                    .icon(IconName::Plus)
+                    .tooltip("New side chat")
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.new_side_chat(&create_parent, window, cx);
+                    }))
+            ))
+            .when(active.is_some(), |header| {
+                header.child(control!(
+                    "Close side chat",
+                    Button::new("close-side-chat")
+                        .flex_shrink_0()
+                        .small()
+                        .ghost()
+                        .icon(IconName::Close)
+                        .tooltip("Close side chat")
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.close_side_chat(&close_parent, window, cx);
+                        }))
+                ))
+            })
+    }
+
     pub(super) fn side_chat_panel(
         &self,
         parent: &ThreadId,
@@ -351,8 +710,9 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let Some(side) = &self.workspaces[parent].side_chat else {
-            return div();
+        let header = self.side_chat_header(parent, cx);
+        let Some(side) = self.workspaces[parent].side_chats.active() else {
+            return v_flex().size_full().child(header);
         };
         let mut history = v_flex()
             .id("side-chat-history")
@@ -456,7 +816,7 @@ impl Desktop {
                         };
                         match result {
                             Ok(_) => view.watch_side_chat(&parent, window, cx),
-                            Err(error) => view.set_side_error(&parent, error.to_string(), cx),
+                            Err(error) => view.set_side_error(&id, error.to_string(), cx),
                         }
                     })),
                 );
@@ -471,7 +831,7 @@ impl Desktop {
             );
         }
         let shortcut = self.settings.read(cx).preferences().send_shortcut;
-        v_flex().size_full().child(history).child(
+        v_flex().size_full().child(header).child(history).child(
             Self::composer_surface(cx)
                 .flex_shrink_0()
                 .mx_2()
@@ -506,7 +866,20 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::command_prompt;
+    use super::{ThreadId, command_prompt, side_chat_parent};
+
+    #[test]
+    fn resolves_the_parent_for_legacy_and_multiple_side_chats() {
+        let parent = "imported:thread";
+        for id in [
+            "bear-side-chat:imported:thread",
+            "bear-side-chat-v2:first:imported:thread",
+            "bear-side-chat-v2:second:imported:thread",
+        ] {
+            assert_eq!(side_chat_parent(&ThreadId(id.into())), Some(parent));
+        }
+        assert_eq!(side_chat_parent(&ThreadId(parent.into())), None);
+    }
 
     #[test]
     fn only_leading_standalone_aliases_open_side_chat() {

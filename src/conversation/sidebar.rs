@@ -155,7 +155,7 @@ impl Section {
         }
     }
 
-    fn icon(self, cx: &App) -> Icon {
+    pub(super) fn icon(self, cx: &App) -> Icon {
         let (icon, light, dark) = match self {
             Self::Attention => (IconName::TriangleAlert, 0x9a470c, 0xf6aa61),
             Self::Ready => (IconName::ArrowRight, 0x177243, 0x63ce91),
@@ -468,7 +468,7 @@ impl Desktop {
                     }
                     let result = view.select(id.clone(), window, cx);
                     if result.is_ok() && status == "Side chat needs input" {
-                        view.reveal_side_chat(&id, window, cx);
+                        view.reveal_side_chat_needing_input(&id, window, cx);
                     }
                     view.report(result, cx);
                 })),
