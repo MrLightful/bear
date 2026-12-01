@@ -8,6 +8,10 @@ import time
 from uuid import uuid4
 
 
+if sys.argv[1:] == ["auth", "status", "--json"]:
+    print(json.dumps({"loggedIn": True}))
+    sys.exit(0)
+
 if sys.argv[1:3] == ["mcp", "login"]:
     Path("mcp-login.json").write_text(json.dumps(sys.argv[1:]))
     print("Fixture MCP login completed", flush=True)
@@ -25,8 +29,24 @@ def config_revision(config):
 
 
 def completed():
+    text = "reply " + prompt[-30:]
+    if prompt in ("First question", "Explain the result and point out how to verify it."):
+        assert "very likely" in developer_instructions and "omit the entire block" in developer_instructions
+        deltas = [
+            text + "\n\n<follow_",
+            "ups>\n<follow_up><label>Explain result</label>"
+            "<prompt>Explain the result and point out how to verify it.</prompt></follow_up>\n",
+            "<follow_up><label>Review changes</label><prompt>Review the changes for regressions.</prompt></follow_up>\n"
+            "<follow_up><label>Run tests</label><prompt>Run the tests &amp; summarize failures.</prompt></follow_up>\n"
+            "</follow_ups>",
+        ]
+        for delta in deltas:
+            emit(method="item/agentMessage/delta", params={"threadId": session, "turnId": turn, "delta": delta})
+        if prompt == "First question":
+            time.sleep(1)
+        text = "".join(deltas)
     emit(method="item/completed", params={"threadId": session, "turnId": turn,
-         "item": {"type": "agentMessage", "text": "reply " + prompt[-30:]}})
+         "item": {"type": "agentMessage", "text": text}})
     emit(method="turn/completed", params={"threadId": session, "turn": {"id": turn, "status": "completed"}})
 
 
@@ -158,6 +178,10 @@ for line in sys.stdin:
             ]}
     elif method in ("thread/start", "session/new", "thread/resume", "session/load", "thread/fork"):
         ephemeral = params.get("ephemeral", False)
+        developer_instructions = (
+            params.get("_meta", {}).get("systemPrompt", {}).get("append", "")
+            if acp else params.get("developerInstructions", "")
+        )
         if ephemeral:
             assert params["cwd"] == str(Path.cwd())
         session = str(uuid4()) if method in ("thread/fork", "thread/start", "session/new") else params.get("threadId", params.get("sessionId"))
@@ -196,18 +220,16 @@ for line in sys.stdin:
                  "content": [{"type": "content", "content": {"type": "text", "text": "Found README.md"}}]},
             ]:
                 emit(method="session/update", params={"sessionId": session, "update": call})
+        reply = "portable reply"
+        if prompt == "First Claude question":
+            assert "omit the entire block" in developer_instructions
+            reply += ("\n\n<follow_ups>\n<follow_up><label>Explain result</label>"
+                      "<prompt>Explain the Claude result in detail.</prompt></follow_up>\n</follow_ups>")
         emit(method="session/update", params={"sessionId": session, "update": {"sessionUpdate": "agent_message_chunk",
-             "content": {"type": "text", "text": "portable reply"}}})
+             "content": {"type": "text", "text": reply}}})
         result = {"stopReason": "end_turn"}
     elif method == "thread/sample":
-        assert params["threadId"] == session and params["expectedTurnId"] == turn and params["effort"] == "low"
-        if prompt == "sample unavailable":
-            emit(id=frame["id"], error={"code": -32601, "message": "unsupported"})
-            continue
-        if prompt == "delayed sample":
-            while not Path("release-sample").exists():
-                time.sleep(.01)
-        result = {"text": "  " if prompt == "sample blank" else " Explain the result. "}
+        raise AssertionError("Bear must receive suggestions in the final reply")
     elif method == "turn/steer":
         assert params["threadId"] == session and params["expectedTurnId"] == turn
         text = params["input"][0]["text"]
@@ -259,7 +281,3 @@ for line in sys.stdin:
                  "questions": questions})
         elif prompt != "stash while running":
             completed()
-
-# EOF proves the adapter has finished processing the sample response.
-if not acp and "prompt" in globals() and prompt in ("delayed sample", "sample blank", "sample unavailable"):
-    Path(prompt + ".finished").touch()

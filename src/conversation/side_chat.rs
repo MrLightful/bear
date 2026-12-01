@@ -732,6 +732,11 @@ impl Desktop {
                 let message = &item.message;
                 let text = side.bodies.get(&message.id).unwrap_or(&message.text);
                 let is_user = message.role == Role::User;
+                let text = if is_user {
+                    text.as_str()
+                } else {
+                    follow_ups::split(text).0
+                };
                 let content = if is_user {
                     h_flex().justify_end().child(
                         div()
@@ -740,7 +745,7 @@ impl Desktop {
                             .rounded_xl()
                             .px_3()
                             .py_2()
-                            .child(text.clone()),
+                            .child(text.to_owned()),
                     )
                 } else {
                     markdown_view::prose(
@@ -762,8 +767,9 @@ impl Desktop {
                     div().w_full().flex_shrink_0().text_sm().child(content),
                 ));
             }
-            if !detail.streaming_text.is_empty() {
-                history = history.child(div().text_sm().child(detail.streaming_text.clone()));
+            let streaming = follow_ups::visible_stream(&detail.streaming_text);
+            if !streaming.is_empty() {
+                history = history.child(div().text_sm().child(streaming.to_owned()));
             }
             if let Some(error) = detail
                 .latest_run

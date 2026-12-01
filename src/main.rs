@@ -100,7 +100,9 @@ fn main() -> Result<()> {
     };
     let mut options = paths.runtime_options()?;
     options.agent_tools = true;
-    options.prompt_suggestions = std::env::var("HUGGLER_PROMPT_SUGGESTIONS").as_deref() == Ok("1");
+    if std::env::var("HUGGLER_PROMPT_SUGGESTIONS").as_deref() != Ok("0") {
+        options.output.text = Arc::new(conversation::follow_ups::FollowUpInstructions);
+    }
     options.codex.workspace_write = true;
     let state = paths.state_dir();
     options.codex.executable = std::env::var_os("HUGGLER_CODEX")
