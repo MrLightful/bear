@@ -1,5 +1,5 @@
 use super::*;
-use huggler::{MessageId, Role, RunStatus};
+use huggler::{MessageId, RunActivity, RunStatus};
 
 #[derive(Default)]
 pub(super) struct MessageQueue {
@@ -31,15 +31,16 @@ struct QueueDrag {
 
 impl MessageQueue {
     pub(super) fn hides_run(&self, detail: &ConversationDetail, run: &RunId) -> bool {
-        Self::hidden(&self.messages, detail, run)
+        Self::hidden(&self.messages, &detail.activity, run)
     }
 
-    fn hidden(queued: &[QueuedMessage], detail: &ConversationDetail, run: &RunId) -> bool {
+    fn hidden(queued: &[QueuedMessage], activity: &[RunActivity], run: &RunId) -> bool {
         queued.iter().any(|message| &message.run == run)
-            || detail.activity.iter().any(|activity| {
+            || activity.iter().any(|activity| {
                 &activity.run_id == run
-                    && activity.status == RunStatus::Interrupted
-                    && activity.turn_duration_ms.is_none()
+                    && (activity.status == RunStatus::Queued
+                        || (activity.status == RunStatus::Interrupted
+                            && activity.turn_duration_ms.is_none()))
             })
     }
 
@@ -83,25 +84,40 @@ impl MessageQueue {
         const PAGE_SIZE: usize = 32;
         let mut detail = runtime.detail(thread, before, "", PAGE_SIZE)?;
         let messages = Self::read_messages(runtime, &detail)?;
-        let mut history = Self::visible_history(&mut detail, &messages);
+        detail
+            .history
+            .messages
+            .retain(|item| !Self::hidden(&messages, &detail.activity, &item.message.run_id));
         // Queued and canceled messages still occupy slots in Huggler's raw history.
         // Read enough older messages to fill the visible page and advance its cursor.
-        while history.len() < PAGE_SIZE {
+        while detail.history.messages.len() < PAGE_SIZE {
             let Some(older) = detail.history.older.as_ref() else {
                 break;
             };
-            let mut page = match runtime.detail(thread, Some(older), "", PAGE_SIZE - history.len())
-            {
+            let mut page = match runtime.history_with_activity(
+                thread,
+                Some(older),
+                "",
+                PAGE_SIZE - detail.history.messages.len(),
+            ) {
                 Err(huggler::Error::HistoryChanged) => break,
                 result => result?,
             };
-            let mut visible = Self::visible_history(&mut page, &messages);
-            visible.append(&mut history);
-            history = visible;
-            detail.history.older = page.history.older;
-            detail.activity.extend(page.activity);
+            page.history
+                .messages
+                .retain(|item| !Self::hidden(&messages, &page.activity, &item.message.run_id));
+            page.history.messages.append(&mut detail.history.messages);
+            detail.history = page.history;
+            for activity in page.activity {
+                if !detail
+                    .activity
+                    .iter()
+                    .any(|existing| existing.run_id == activity.run_id)
+                {
+                    detail.activity.push(activity);
+                }
+            }
         }
-        detail.history.messages = history;
         self.messages = messages;
         if let Some(text) = self.take_expired_draft(cx) {
             self.expired_draft = Some(text);
@@ -119,68 +135,36 @@ impl MessageQueue {
         (text.as_str() != edit.original).then(|| text.to_string())
     }
 
-    fn visible_history(
-        detail: &mut ConversationDetail,
-        queued: &[QueuedMessage],
-    ) -> Vec<huggler::HistoryItem> {
-        let mut history = std::mem::take(&mut detail.history.messages);
-        history.retain(|item| !Self::hidden(queued, detail, &item.message.run_id));
-        history
-    }
-
     fn read_messages(
         runtime: &Huggler,
         detail: &ConversationDetail,
     ) -> huggler::Result<Vec<QueuedMessage>> {
-        let mut messages = Vec::new();
-        if detail.queued_count > 0 {
-            // The transcript is paginated independently of the delivery queue.
-            let snapshot = runtime.read(&detail.id)?;
-            let queued: HashSet<_> = snapshot
-                .runs
-                .iter()
-                .filter(|run| run.status == RunStatus::Queued)
-                .map(|run| &run.id)
-                .collect();
-            for message in snapshot.messages {
-                if message.role != Role::User || !queued.contains(&message.run_id) {
-                    continue;
-                }
-                let (body, has_files) = if let Some(item) =
-                    detail.history.messages.iter().find(|item| {
-                        item.message.id == message.id && snapshot.cursor == detail.history.sequence
-                    }) {
-                    (
-                        item.files
-                            .as_ref()
-                            .map_or(item.message.text.as_str(), |files| files.caption.as_str())
-                            .to_owned(),
-                        item.files.is_some(),
-                    )
-                } else {
-                    let body = runtime.read_message_body(&detail.id, &message.id)?;
-                    let has_files = body != message.text;
-                    (body, has_files)
-                };
-                let mut preview: String = body.chars().take(240).collect();
-                if preview.len() < body.len() {
+        if detail.queued_count == 0 {
+            return Ok(Vec::new());
+        }
+        Ok(runtime
+            .queued_messages(&detail.id)?
+            .into_iter()
+            .map(|message| {
+                let mut preview: String = message.preview.chars().take(240).collect();
+                if message.truncated || preview.len() < message.preview.len() {
                     preview.push('…');
                 }
+                let has_files = !message.attachment_names.is_empty();
                 if has_files {
                     if !preview.trim().is_empty() {
                         preview.push_str(" · ");
                     }
                     preview.push_str("Attachments");
                 }
-                messages.push(QueuedMessage {
+                QueuedMessage {
                     run: message.run_id,
-                    id: message.id,
+                    id: message.message_id,
                     preview,
                     has_files,
-                });
-            }
-        }
-        Ok(messages)
+                }
+            })
+            .collect())
     }
 }
 

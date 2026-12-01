@@ -151,6 +151,52 @@ pub(super) fn worktree_setup(current: WorktreeStage, title: Option<&str>, cx: &A
         }))
 }
 
+pub(super) fn title_context(action: &Action) -> Option<String> {
+    match action {
+        Action::Enqueue { text } => Some(text.clone()),
+        Action::EnqueueFiles { text, files } => {
+            let names = files
+                .iter()
+                .map(|file| file.name.as_str())
+                .collect::<Vec<_>>();
+            Some(format!("{text}\n\nAttachments: {}", names.join(", ")))
+        }
+        _ => None,
+    }
+}
+
+pub(super) async fn generate_title(
+    runtime: &Huggler,
+    provider: huggler::ProviderInstance,
+    checkout: PathBuf,
+    expected: huggler::ThreadTitle,
+    context: String,
+    project_name: Option<String>,
+) {
+    let request = huggler::ConversationTitleRequest {
+        context: &context,
+        project_title: project_name.as_deref(),
+        ..Default::default()
+    };
+    let result = huggler::providers::codex::generate_conversation_title(
+        &provider,
+        runtime.output(),
+        &checkout,
+        None,
+        request,
+    )
+    .await
+    .and_then(|title| {
+        if let Some(title) = title {
+            runtime.set_thread_title_if_current(&expected, &title)?;
+        }
+        Ok(())
+    });
+    if let Err(error) = result {
+        eprintln!("Could not generate conversation title: {error}");
+    }
+}
+
 pub(super) fn conversation_title(message: &str, attachment: Option<&str>) -> String {
     fn append_inline_text(node: &Node, text: &mut String) {
         match node {

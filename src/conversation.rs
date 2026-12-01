@@ -63,7 +63,7 @@ use huggler::{
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 use uuid::Uuid;
@@ -1012,7 +1012,8 @@ impl Desktop {
         let message = self.starter.read(cx).value().to_string();
         let name = self.name.read(cx).value();
         let name = name.trim();
-        let name = if name.is_empty() {
+        let derive_title = name.is_empty();
+        let name = if derive_title {
             self.starter_attachments.title(&message)
         } else {
             name.to_owned()
@@ -1033,6 +1034,7 @@ impl Desktop {
         let (model, options) = self.launch_model_selection(cx);
         LaunchDraft {
             name,
+            derive_title,
             message,
             project_name: self.launch_project_name(cx),
             checkout,
@@ -1079,6 +1081,8 @@ impl Desktop {
     ) {
         let LaunchDraft {
             name,
+            derive_title,
+            project_name,
             message,
             checkout,
             checkout_root,
@@ -1089,7 +1093,6 @@ impl Desktop {
             model,
             model_options,
             instance,
-            ..
         } = draft;
         let saved_roots: HashSet<_> = self
             .settings
@@ -1130,22 +1133,64 @@ impl Desktop {
         }
         let launch_name = name.clone();
         let (report_stage, mut stages) = tokio::sync::mpsc::unbounded_channel();
+        let title_provider = (derive_title
+            && std::env::var("BEAR_GENERATE_TITLES").as_deref() == Ok("1"))
+        .then(|| {
+            runtime
+                .provider_instances()
+                .find(|provider| provider.id == instance && provider.driver == Provider::Codex)
+                .cloned()
+        })
+        .flatten();
+        let executor = self.executor.clone();
         let launch = cx.background_spawn(async move {
-            let send = || match first_message {
-                Some(action) => runtime.dispatch(Command {
+            let generate_title = title_provider.is_some();
+            let send = |checkout: Option<&Path>| -> huggler::Result<()> {
+                let Some(action) = first_message else {
+                    return Ok(());
+                };
+                let title_job = title_provider.zip(checkout).and_then(|(provider, checkout)| {
+                    let expected = runtime.thread_title(&thread).ok()?;
+                    if expected.as_str() != name {
+                        return None;
+                    }
+                    let context = launch_workspace::title_context(&action)?;
+                    Some((provider, checkout.to_owned(), expected, context))
+                });
+                runtime.dispatch(Command {
                     id: CommandId(saved_draft.map_or_else(
                         || Uuid::new_v4().to_string(),
                         |id| format!("backlog-send-{id}"),
                     )),
                     thread_id: thread.clone(),
                     action,
-                }).map(|_| ()),
-                None => Ok(()),
+                })?;
+                if let Some((provider, checkout, expected, context)) = title_job {
+                    let runtime = runtime.clone();
+                    executor.spawn(async move {
+                        launch_workspace::generate_title(
+                            &runtime, provider, checkout, expected, context, project_name,
+                        )
+                        .await;
+                    });
+                }
+                Ok(())
             };
             // Launch and enqueue commit separately. A retry uses the existing
             // conversation and the same enqueue ID, even after an app restart.
             if saved_draft.is_some() && backlog::has_draft_conversation(&runtime, &thread)? {
-                return Ok((send(), None, None));
+                // A previously accepted enqueue can replay its receipt. Only
+                // generate here if the first enqueue never created a run.
+                let checkout = if generate_title
+                    && runtime
+                        .detail(&thread, None, "", 1)
+                        .is_ok_and(|detail| detail.latest_run.is_none())
+                {
+                    runtime.thread_checkout(&thread).ok()
+                } else {
+                    None
+                };
+                return Ok((send(checkout.as_deref()), None, None));
             }
             if saved_draft.is_some() && workspace_mode == WorkspaceMode::Worktree {
                 let _ = report_stage.send(Some(WorktreeStage::ResolveBase));
@@ -1183,7 +1228,7 @@ impl Desktop {
                     return Err(workspace.cleanup(error.into()));
                 }
                 return Ok((
-                    send(),
+                    send(Some(&workspace.project.root)),
                     Some((workspace.project.root, primary.clone())),
                     None,
                 ));
@@ -1239,6 +1284,7 @@ impl Desktop {
                     error
                 });
             }
+            let sent = send(Some(&project.root));
             // A saved linked checkout can define its own actions. Git only reports
             // the repository's main checkout from the newly allocated worktree.
             let worktree_project = (allocated
@@ -1246,7 +1292,7 @@ impl Desktop {
                 && git::main_worktree(&project.root).is_ok_and(|main| main != source_root))
             .then_some((project.root, source_root));
             let history_error = setup_record.and_then(Result::err);
-            anyhow::Ok((send(), worktree_project, history_error))
+            anyhow::Ok((sent, worktree_project, history_error))
         });
         cx.spawn_in(window, async move |view, cx| {
             while let Some(stage) = stages.recv().await {

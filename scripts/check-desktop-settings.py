@@ -76,6 +76,28 @@ def check_general(executable, state, env):
     ], env)
 
 
+def check_generated_titles(executable, state, env):
+    env = dict(env, BEAR_GENERATE_TITLES="1",
+               HUGGLER_CODEX=str(ROOT / "tests/fixtures/context-provider.py"))
+    run_window(executable, state, [
+        {"resize": [1120, 740]},
+        {"click": "First message"}, {"type": "Please investigate why the upload stalls."},
+        {"click": "Send first message"}, {"see": "thread/Upload stall investigation"},
+        {"contains": "Codex/reply"},
+        {"key": "cmd-n"}, {"click": "First message"}, {"type": "Keep my chosen conversation title."},
+        {"key": "cmd-shift-n"}, {"click": "Conversation name"}, {"type": "My title"},
+        {"click": "Send first message"}, {"see": "thread/My title"}, {"contains": "Codex/reply"},
+    ], env)
+    with sqlite3.connect(state / "huggler.sqlite3") as db:
+        assert db.execute("SELECT name FROM thread ORDER BY rowid").fetchall() == [
+            ("Upload stall investigation",), ("My title",),
+        ]
+    frames = (json.loads(line) for log in state.rglob("frames.ndjson")
+              for line in log.read_text().splitlines())
+    assert sum((frame.get("params", {}).get("outputSchema") or {}).get("required") == ["title"]
+               for frame in frames) == 1
+
+
 def check_worktrees(executable, state, env):
     run_window(executable, state, [
         {"resize": [640, 440]}, {"key": "cmd-,"}, {"center_x": ["Appearance", 320]},
@@ -478,6 +500,7 @@ def check(executable):
             exclude.write("\n/frames.ndjson\n")
         env = dict(isolated_env(root), HUGGLER_CLAUDE_ACP=str(root / "missing-claude-agent"))
         check_general(executable, root / "general", env)
+        check_generated_titles(executable, root / "generated-titles", env)
         check_worktrees(executable, root / "worktrees", env)
         check_projects(executable, root / "projects", env)
         check_provider_setup(executable, root, env)

@@ -110,12 +110,17 @@ def main():
                            (str(i), thread, i + 1))
                 db.execute("INSERT INTO message(id,run_id,role,text) VALUES(?,?,'assistant',?)",
                            (str(i), str(i), long_message if i == 998 else f"Answer {i}"))
-            db.execute("UPDATE run SET status='failed', error=? WHERE id='999'",
+            db.execute("UPDATE run SET status='failed', error=?, ordinal=1002 WHERE id='999'",
                        ("Provider could not finish this turn.",))
+            db.execute("INSERT INTO run(id,thread_id,status,ordinal) VALUES('canceled',?,'interrupted',1001)",
+                       (thread,))
+            db.execute("INSERT INTO message(id,run_id,role,text) VALUES('canceled','canceled','user',?)",
+                       ("Canceled before delivery",))
         error_response = "error/Provider could not finish this turn."
         steps = [
             {"see": error_response},
-            {"see": "Codex/Answer 999"}, {"absent": "Codex/Answer 967"}, {"see": "active-turn/32"},
+            {"see": "Codex/Answer 999"}, {"absent": "You/Canceled before delivery"},
+            {"see": "Codex/Answer 968"}, {"absent": "Codex/Answer 967"}, {"see": "active-turn/32"},
             {"click": "Older"}, {"see": "Codex/Answer 967"}, {"absent": "Codex/Answer 999"},
             {"absent": error_response},
             {"see": "active-turn/1"}, {"see": "Newest"}, {"click": "Scroll to end"},
