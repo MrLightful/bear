@@ -65,8 +65,8 @@ impl Skill {
         let action = format!("Open {} on skills.sh", self.name);
         h_flex()
             .min_w_0()
+            .h_full()
             .gap_3()
-            .py_2()
             .border_t_1()
             .border_color(cx.theme().border)
             .child(
@@ -148,7 +148,7 @@ pub(super) struct Skills {
     next_page: Option<usize>,
     failed: Option<Request>,
     pending: Option<Task<()>>,
-    scroll: ScrollHandle,
+    scroll: UniformListScrollHandle,
     detail: Option<SkillDetail>,
 }
 
@@ -169,7 +169,11 @@ impl Skills {
                     view.next_page = None;
                     view.failed = None;
                     view.pending = None;
-                    view.scroll.set_offset(Point::default());
+                    view.scroll
+                        .0
+                        .borrow()
+                        .base_handle
+                        .set_offset(Point::default());
                     if query.is_empty() {
                         view.load(Request::Browse(0), cx);
                     } else if query.chars().count() >= 2 {
@@ -188,7 +192,7 @@ impl Skills {
             next_page: None,
             failed: None,
             pending: None,
-            scroll: ScrollHandle::new(),
+            scroll: UniformListScrollHandle::new(),
             detail: None,
         }
     }
@@ -218,6 +222,41 @@ impl Skills {
         }));
         cx.notify();
     }
+
+    fn catalog_footer(
+        &self,
+        status: Option<&'static str>,
+        more: Option<usize>,
+        cx: &Context<Self>,
+    ) -> Div {
+        h_flex()
+            .gap_2()
+            .when_some(status, |row, message| {
+                row.child(control!(message, hint(message, cx)))
+            })
+            .when_some(self.failed.clone(), |row, request| {
+                row.child(control!(
+                    "Retry",
+                    Button::new("retry-skills")
+                        .small()
+                        .label("Retry")
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.load(request.clone(), cx);
+                        }))
+                ))
+            })
+            .when_some(more, |row, page| {
+                row.child(control!(
+                    "Load more",
+                    Button::new("more-skills")
+                        .small()
+                        .label("Load more")
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.load(Request::Browse(page), cx);
+                        }))
+                ))
+            })
+    }
 }
 
 impl Render for Skills {
@@ -241,6 +280,37 @@ impl Render for Skills {
         } else {
             None
         };
+
+        let more = self
+            .next_page
+            .filter(|_| self.pending.is_none() && self.failed.is_none());
+        let has_footer = status.is_some() || more.is_some();
+        let list = uniform_list(
+            "skills-results",
+            self.rows.len() + usize::from(has_footer),
+            cx.processor(move |view, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .map(|index| {
+                        let row = match view.rows.get(index) {
+                            Some(skill) => skill.row(index, cx),
+                            None => view.catalog_footer(status, more, cx),
+                        };
+                        h_flex().w_full().h(rems(3.5)).justify_center().child(
+                            v_flex()
+                                .size_full()
+                                .max_w(px(720.))
+                                .px_4()
+                                .justify_center()
+                                .child(row),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .size_full()
+        .pb_5()
+        .with_sizing_behavior(ListSizingBehavior::Auto)
+        .track_scroll(self.scroll.clone());
 
         v_flex()
             .flex_1()
@@ -267,51 +337,11 @@ impl Render for Skills {
                     })),
             )
             .child(
-                crate::ui::keyboard_scroll_area("skills-list", &self.scroll, window, cx)
+                crate::ui::keyboard_scroll_viewport("skills-list", &self.scroll, window, cx)
                     .w_full()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .child(
-                        v_flex().items_center().w_full().child(
-                            v_flex()
-                                .w_full()
-                                .max_w(px(720.))
-                                .px_4()
-                                .pb_5()
-                                .children(
-                                    self.rows
-                                        .iter()
-                                        .enumerate()
-                                        .map(|(index, skill)| skill.row(index, cx)),
-                                )
-                                .when_some(status, |list, message| {
-                                    list.child(control!(message, hint(message, cx).py_3()))
-                                })
-                                .when_some(self.failed.clone(), |list, request| {
-                                    list.child(
-                                        Button::new("retry-skills")
-                                            .small()
-                                            .label("Retry")
-                                            .on_click(cx.listener(move |view, _, _, cx| {
-                                                view.load(request.clone(), cx)
-                                            })),
-                                    )
-                                })
-                                .when(self.pending.is_none() && self.failed.is_none(), |list| {
-                                    list.when_some(self.next_page, |list, page| {
-                                        list.child(
-                                            Button::new("more-skills")
-                                                .small()
-                                                .label("Load more")
-                                                .on_click(cx.listener(move |view, _, _, cx| {
-                                                    view.load(Request::Browse(page), cx)
-                                                })),
-                                        )
-                                    })
-                                }),
-                        ),
-                    ),
+                    .child(list),
             )
     }
 }
