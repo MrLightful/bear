@@ -814,8 +814,8 @@ impl Desktop {
         let count = suggestions.len() as f32;
         let label_width = ((width - gap * (count - 1.)) / count - padding).max(px(0.));
         let can_send = self.can_send_suggested_reply(cx);
-        h_flex()
-            .w(width)
+        let buttons = h_flex()
+            .w_full()
             .gap(gap)
             .children(suggestions.iter().enumerate().map(|(index, suggestion)| {
                 let label = SharedString::from(suggestion.label.trim().to_owned());
@@ -846,7 +846,12 @@ impl Desktop {
                             }
                         }))
                 )
-            }))
+            }));
+        v_flex()
+            .w(width)
+            .gap_1()
+            .child(crate::ui::section_title("What's next?").text_color(transcript_muted(cx)))
+            .child(buttons)
     }
 
     fn can_send_suggested_reply(&self, cx: &App) -> bool {
