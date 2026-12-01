@@ -33,12 +33,21 @@ def write_notices(root, resources, target, features, *, manifest="Cargo.toml", c
         name, version = package["name"], package["version"]
         if package["source"] is None:
             continue
-        if package["source"] != "registry+https://github.com/rust-lang/crates.io-index":
-            raise ValueError(f"Verify source distribution for {name} {version}")
+        if package["source"] == "registry+https://github.com/rust-lang/crates.io-index":
+            source_url = f"https://crates.io/api/v1/crates/{name}/{version}/download"
+        else:
+            # Huggler is pinned to a full commit until the host hook is released.
+            huggler_pin = re.fullmatch(
+                r"git\+https://github\.com/MrLightful/huggler\.git\?rev=([0-9a-f]{40})#\1",
+                package["source"],
+            )
+            if name != "huggler" or huggler_pin is None:
+                raise ValueError(f"Verify source distribution for {name} {version}")
+            source_url = f"https://github.com/MrLightful/huggler/archive/{huggler_pin[1]}.tar.gz"
         label = f"{name} {version}"
         authors = ", ".join(package["authors"])
         packages[label] = (f"{label} — {item['license']}\n"
-                           f"  https://crates.io/api/v1/crates/{name}/{version}/download\n"
+                           f"  {source_url}\n"
                            + (f"  Manifest authors: {authors}\n" if authors else ""))
         folder = Path(package["manifest_path"]).parent
         for path in folder.rglob("*"):
