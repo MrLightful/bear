@@ -40,10 +40,12 @@ struct Session {
     _reader: Task<()>,
     _writer: Task<()>,
     pty: Pty,
+    _checkout_lease: huggler::services::CheckoutLease,
 }
 
 impl TerminalView {
     pub(super) fn start(
+        runtime: &huggler::Huggler,
         root: &Path,
         command: Option<&str>,
         window: &mut Window,
@@ -59,6 +61,7 @@ impl TerminalView {
         let mut emulator = Emulator::new(size.cols, size.rows)?;
         palette.apply(&mut emulator);
 
+        let checkout_lease = runtime.lease_checkout(root)?;
         let (pty, io) = Pty::spawn(root, size, command)?;
         Ok(cx.new(move |cx: &mut Context<Self>| {
             let (input, writes) = channel::bounded::<Vec<u8>>(128);
@@ -188,6 +191,7 @@ impl TerminalView {
                     _reader: reader,
                     _writer: writer,
                     pty,
+                    _checkout_lease: checkout_lease,
                 }),
                 status: None,
                 composition: String::new(),

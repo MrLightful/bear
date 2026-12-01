@@ -1,6 +1,6 @@
 use super::*;
-use anyhow::{Context as _, ensure};
 use crate::changes::ReviewRepository;
+use anyhow::{Context as _, ensure};
 use gpui_component::{
     IndexPath,
     list::{List, ListDelegate, ListEvent, ListItem},
@@ -420,7 +420,10 @@ impl ProjectWorktrees {
         report_stage: impl Fn(WorktreeStage),
     ) -> anyhow::Result<Self> {
         let mut sources = Vec::with_capacity(repositories.len());
-        for (root, folder) in repositories.iter().zip(project_checkout_names(repositories)) {
+        for (root, folder) in repositories
+            .iter()
+            .zip(project_checkout_names(repositories))
+        {
             let branches = git::branches(root)
                 .with_context(|| format!("Could not open repository {}", root.display()))?;
             ensure!(
@@ -429,7 +432,10 @@ impl ProjectWorktrees {
                 root.display()
             );
             let base = branches.default.with_context(|| {
-                format!("Create an initial commit in {} before starting this project.", root.display())
+                format!(
+                    "Create an initial commit in {} before starting this project.",
+                    root.display()
+                )
             })?;
             sources.push((root, folder, base));
         }
@@ -451,7 +457,11 @@ impl ProjectWorktrees {
     fn checkout(&mut self, sources: Vec<(&PathBuf, PathBuf, git::Branch)>) -> anyhow::Result<()> {
         for (source, folder, base) in sources {
             let path = self.project.root.join(folder);
-            ensure!(!path.try_exists()?, "Workspace path {} is already in use.", path.display());
+            ensure!(
+                !path.try_exists()?,
+                "Workspace path {} is already in use.",
+                path.display()
+            );
             self.checkouts.push((source.clone(), path.clone()));
             git::add_project_worktree(source, &path, &base.reference)
                 .with_context(|| format!("Could not create a worktree for {}", source.display()))?;
@@ -493,7 +503,10 @@ impl ProjectWorktrees {
         if failures.is_empty() {
             error
         } else {
-            anyhow::anyhow!("{error:#}. Workspace cleanup failed: {}", failures.join("; "))
+            anyhow::anyhow!(
+                "{error:#}. Workspace cleanup failed: {}",
+                failures.join("; ")
+            )
         }
     }
 }

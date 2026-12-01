@@ -52,7 +52,9 @@ impl Document {
     fn matches(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::File(a), Self::File(b)) => a == b,
-            (Self::Diff(a), Self::Diff(b)) => a.workspace_path == b.workspace_path && a.scope == b.scope,
+            (Self::Diff(a), Self::Diff(b)) => {
+                a.workspace_path == b.workspace_path && a.scope == b.scope
+            }
             (Self::Trace(a), Self::Trace(b)) => a.run_id == b.run_id && a.item.id == b.item.id,
             _ => false,
         }

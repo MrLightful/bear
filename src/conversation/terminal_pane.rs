@@ -44,6 +44,14 @@ impl TerminalPane {
         self.active = None;
     }
 
+    pub(super) fn has_running_terminal(&self, cx: &App) -> bool {
+        self.tabs.iter().any(|tab| {
+            tab.shell
+                .as_ref()
+                .is_ok_and(|terminal| terminal.read(cx).is_running())
+        })
+    }
+
     pub(super) fn is_focused(&self, window: &Window, cx: &App) -> bool {
         self.active_tab()
             .and_then(|tab| tab.shell.as_ref().ok())
@@ -105,7 +113,7 @@ impl Desktop {
             TerminalLaunch::Action(command) => Some(command),
             _ => None,
         };
-        let shell = TerminalView::start(&workspace.root, command, window, cx)
+        let shell = TerminalView::start(&self.runtime, &workspace.root, command, window, cx)
             .map_err(|error| format!("{error:#}"));
         if let Ok(terminal) = &shell {
             cx.subscribe(terminal, |_, _, _: &StatusChanged, cx| cx.notify())

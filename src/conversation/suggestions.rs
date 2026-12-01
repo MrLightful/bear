@@ -198,9 +198,12 @@ fn checkout_paths(
 
 fn project_paths(repositories: &[PathBuf]) -> anyhow::Result<Vec<PathMatch>> {
     let mut matches = Vec::new();
-    for (source, folder) in repositories
-        .iter()
-        .zip(super::launch_workspace::project_checkout_names(repositories))
+    for (source, folder) in
+        repositories
+            .iter()
+            .zip(super::launch_workspace::project_checkout_names(
+                repositories,
+            ))
     {
         let base = git::branches(source)?.default;
         let Some(base) = base else { continue };
@@ -601,7 +604,8 @@ impl Desktop {
         } else {
             let kind = menu.trigger.kind;
             let starter = self.current.is_none();
-            let repositories = self.launch_project(cx)
+            let repositories = self
+                .launch_project(cx)
                 .filter(|project| starter && !project.repositories.is_empty())
                 .map(|project| project.checkouts().cloned().collect::<Vec<_>>())
                 .unwrap_or_default();

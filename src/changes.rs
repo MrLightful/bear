@@ -6,8 +6,8 @@ use crate::{
     ui::{hint, keyboard_scroll_viewport, label},
 };
 use anyhow::Context as _;
-pub(crate) use approvals::{ReviewRepository, ReviewRow};
 use approvals::{Approval, Approvals};
+pub(crate) use approvals::{ReviewRepository, ReviewRow};
 use gpui::{prelude::*, *};
 use gpui_component::{
     ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt,
@@ -433,10 +433,15 @@ impl Changes {
                 rows.into_iter()
                     .map(|row| {
                         let path = row.workspace_path.display();
-                        row.repository.checkout(&root)
-                            .and_then(|checkout| PreparedRevert::prepare(&checkout, row.head, row.file))
+                        row.repository
+                            .checkout(&root)
+                            .and_then(|checkout| {
+                                PreparedRevert::prepare(&checkout, row.head, row.file)
+                            })
                             .map(|target| (row.repository, Arc::new(target)))
-                            .map_err(|error| format!("Could not prepare to revert {path}. {error:#}"))
+                            .map_err(|error| {
+                                format!("Could not prepare to revert {path}. {error:#}")
+                            })
                     })
                     .collect::<Result<Arc<[_]>, _>>()
             });
@@ -513,12 +518,7 @@ impl Changes {
         });
     }
 
-    fn revert(
-        &mut self,
-        targets: RevertTargets,
-        bulk: bool,
-        cx: &mut Context<Self>,
-    ) {
+    fn revert(&mut self, targets: RevertTargets, bulk: bool, cx: &mut Context<Self>) {
         if self.mutation.is_some() {
             return;
         }
@@ -528,7 +528,8 @@ impl Changes {
             let mut paths = Vec::with_capacity(targets.len());
             for (repository, target) in targets.iter() {
                 let path = approvals::workspace_path(&repository.folder, target.path());
-                let result = repository.checkout(&root)
+                let result = repository
+                    .checkout(&root)
                     .and_then(|checkout| git::revert_file(&checkout, target));
                 if let Err(error) = result {
                     let failure = format!("Could not revert {}. {error:#}", path.display());
@@ -622,11 +623,12 @@ impl Changes {
                 .map(|row| {
                     let path = &row.workspace_path;
                     let fingerprint = git::diff_fingerprint(
-                        &row.repository.checkout(&root)?, &row.base, &row.head, &row.file,
+                        &row.repository.checkout(&root)?,
+                        &row.base,
+                        &row.head,
+                        &row.file,
                     )
-                        .with_context(|| {
-                            format!("Could not read the diff for {}", path.display())
-                        })?;
+                    .with_context(|| format!("Could not read the diff for {}", path.display()))?;
                     Ok((
                         approvals::path_key(path),
                         Some(Approval { scope, fingerprint }),

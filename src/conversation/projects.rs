@@ -127,9 +127,9 @@ impl ListDelegate for ProjectPicker {
             .enumerate()
             .filter_map(|(index, project)| {
                 (project.name.to_lowercase().contains(&query)
-                    || project.checkouts().any(|root| {
-                        root.to_string_lossy().to_lowercase().contains(&query)
-                    }))
+                    || project
+                        .checkouts()
+                        .any(|root| root.to_string_lossy().to_lowercase().contains(&query)))
                 .then_some(index)
             })
             .collect();
@@ -295,7 +295,11 @@ impl Desktop {
                                     .icon(IconName::Minus)
                                     .label("Start without a project")
                                     .on_click(cx.listener(|view, _, window, cx| {
-                                        view.choose_checkout(CheckoutSelection::Checkout(PathBuf::new()), window, cx);
+                                        view.choose_checkout(
+                                            CheckoutSelection::Checkout(PathBuf::new()),
+                                            window,
+                                            cx,
+                                        );
                                     }))
                             )),
                     ),
@@ -387,10 +391,12 @@ impl Desktop {
                                 view.report_error(format!("{error:#}"), cx);
                             } else {
                                 let selection = if save {
-                                    let project = view.settings.read(cx).saved_checkout_project(root);
-                                    CheckoutSelection::Project(
-                                        project.map_or_else(|| root.clone(), |project| project.root.clone()),
-                                    )
+                                    let project =
+                                        view.settings.read(cx).saved_checkout_project(root);
+                                    CheckoutSelection::Project(project.map_or_else(
+                                        || root.clone(),
+                                        |project| project.root.clone(),
+                                    ))
                                 } else {
                                     CheckoutSelection::Checkout(root.clone())
                                 };
