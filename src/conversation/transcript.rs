@@ -810,7 +810,7 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Div {
         let gap = rems(0.5).to_pixels(window.rem_size());
-        let padding = rems(0.75).to_pixels(window.rem_size());
+        let padding = rems(1.).to_pixels(window.rem_size());
         let count = suggestions.len() as f32;
         let label_width = ((width - gap * (count - 1.)) / count - padding).max(px(0.));
         let can_send = self.can_send_suggested_reply(cx);
@@ -823,7 +823,6 @@ impl Desktop {
                 control!(
                     label.clone(),
                     Button::new(("follow-up", index))
-                        .small()
                         .compact()
                         .tab_stop(true)
                         .disabled(!can_send)
