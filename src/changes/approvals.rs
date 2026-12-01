@@ -52,17 +52,54 @@ pub(super) fn save(path: &Path, thread: &str, approvals: &Approvals) -> Result<(
     Ok(())
 }
 
+#[derive(Clone, Default, Deserialize, Serialize)]
+pub(crate) struct ReviewRepository {
+    pub folder: PathBuf,
+    pub launch_commit: Option<String>,
+}
+
+impl ReviewRepository {
+    pub(crate) fn checkout(&self, root: &Path) -> Result<PathBuf> {
+        if self.folder.as_os_str().is_empty() {
+            return Ok(root.to_path_buf());
+        }
+        let checkout = root.join(&self.folder);
+        anyhow::ensure!(
+            checkout.canonicalize()? == checkout,
+            "Repository {} has moved.",
+            self.folder.display()
+        );
+        Ok(checkout)
+    }
+
+    pub(crate) fn snapshot(&self, checkout: &Path, scope: ChangeScope) -> Result<ChangesSnapshot> {
+        match &self.launch_commit {
+            Some(commit) => git::changed_files_from(checkout, scope, Some(commit)),
+            None => git::changed_files(checkout, scope),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct ReviewRow {
     pub file: File,
+    pub repository: ReviewRepository,
+    pub workspace_path: PathBuf,
     pub base: String,
     pub head: String,
     pub scope: ChangeScope,
 }
 
 impl ChangesSnapshot {
-    fn into_rows(self, scope: ChangeScope) -> impl Iterator<Item = ReviewRow> {
+    fn into_rows(
+        self,
+        repository: &ReviewRepository,
+        scope: ChangeScope,
+    ) -> impl Iterator<Item = ReviewRow> {
+        let repository = repository.clone();
         self.files.into_iter().map(move |file| ReviewRow {
+            workspace_path: workspace_path(&repository.folder, &file.path),
+            repository: repository.clone(),
             file,
             base: self.base.clone(),
             head: self.head.clone(),
@@ -71,8 +108,17 @@ impl ChangesSnapshot {
     }
 }
 
+pub(super) fn workspace_path(repository: &Path, file: &Path) -> PathBuf {
+    if repository.as_os_str().is_empty() {
+        file.to_path_buf()
+    } else {
+        repository.join(file)
+    }
+}
+
 pub(super) fn visible_rows(
     root: &Path,
+    repository: &ReviewRepository,
     selected: Option<ChangeScope>,
     approvals: &Approvals,
 ) -> Result<Vec<ReviewRow>> {
@@ -85,13 +131,13 @@ pub(super) fn visible_rows(
         if !is_selected && !approvals.values().any(|mark| mark.scope == scope) {
             continue;
         }
-        let snapshot = match git::changed_files(root, scope) {
+        let snapshot = match repository.snapshot(root, scope) {
             Err(_) if selected.is_some() && !is_selected => continue,
             result => result?,
         };
-        for row in snapshot.into_rows(scope) {
+        for row in snapshot.into_rows(repository, scope) {
             let is_approved = approvals
-                .get(&path_key(&row.file.path))
+                .get(&path_key(&row.workspace_path))
                 .is_some_and(|mark| {
                     mark.scope == scope
                         && git::diff_fingerprint(root, &row.base, &row.head, &row.file)
@@ -101,7 +147,7 @@ pub(super) fn visible_rows(
                 if selected.is_none() {
                     approved.push(row);
                 } else {
-                    approved_paths.insert(row.file.path);
+                    approved_paths.insert(row.workspace_path);
                 }
             } else if is_selected {
                 pending.push(row);
@@ -113,6 +159,6 @@ pub(super) fn visible_rows(
         approved.sort_unstable_by(|a, b| a.file.path.as_os_str().cmp(b.file.path.as_os_str()));
         return Ok(approved);
     }
-    pending.retain(|row| !approved_paths.contains(&row.file.path));
+    pending.retain(|row| !approved_paths.contains(&row.workspace_path));
     Ok(pending)
 }

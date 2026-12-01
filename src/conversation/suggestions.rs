@@ -157,9 +157,12 @@ fn checkout_paths(
                 let Ok(kind) = entry.file_type() else {
                     continue;
                 };
+                if entry.file_name() == ".git" {
+                    continue;
+                }
                 if kind.is_file() {
                     files.push(path);
-                } else if kind.is_dir() && entry.file_name() != ".git" {
+                } else if kind.is_dir() {
                     directories.insert(path.clone());
                     pending.push(path);
                 }
@@ -190,6 +193,25 @@ fn checkout_paths(
         .collect();
     matches.sort_unstable_by(|a, b| a.path.cmp(&b.path));
     matches.dedup_by(|a, b| a.path == b.path);
+    Ok(matches)
+}
+
+fn project_paths(repositories: &[PathBuf]) -> anyhow::Result<Vec<PathMatch>> {
+    let mut matches = Vec::new();
+    for (source, folder) in repositories
+        .iter()
+        .zip(super::launch_workspace::project_checkout_names(repositories))
+    {
+        let base = git::branches(source)?.default;
+        let Some(base) = base else { continue };
+        matches.extend(PathMatch::new(&folder, true));
+        matches.extend(
+            checkout_paths(source, true, Some(&base.reference))?
+                .into_iter()
+                .filter_map(|entry| PathMatch::new(&folder.join(entry.path), entry.is_directory)),
+        );
+    }
+    matches.sort_unstable_by(|a, b| a.path.cmp(&b.path));
     Ok(matches)
 }
 
@@ -579,6 +601,10 @@ impl Desktop {
         } else {
             let kind = menu.trigger.kind;
             let starter = self.current.is_none();
+            let repositories = self.launch_project(cx)
+                .filter(|project| starter && !project.repositories.is_empty())
+                .map(|project| project.checkouts().cloned().collect::<Vec<_>>())
+                .unwrap_or_default();
             let mode = self.launch_workspace.requested_mode();
             let worktree = starter && mode == WorkspaceMode::Worktree;
             let selected = self
@@ -590,6 +616,9 @@ impl Desktop {
             let runtime = self.runtime.clone();
             let job = cx.background_spawn(async move {
                 match kind {
+                    Kind::Paths if !repositories.is_empty() => project_paths(&repositories)
+                        .map(Catalog::Paths)
+                        .map_err(|_| "Could not read project paths"),
                     Kind::Paths => {
                         let base = if worktree && selected.is_none() {
                             git::branches(&checkout)
