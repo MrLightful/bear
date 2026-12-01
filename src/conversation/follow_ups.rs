@@ -1,23 +1,3 @@
-#[derive(Debug)]
-pub(crate) struct FollowUpInstructions;
-
-impl huggler::AgentText for FollowUpInstructions {
-    fn developer_instructions(&self) -> Option<&str> {
-        Some(
-            r#"Write your final answer as usual. If the conversation strongly suggests a concrete next prompt the user is very likely to send, append up to three distinct options. Rank them by likelihood. Skip generic advice, speculative ideas, and work the user already asked you to complete. If unsure, omit the entire block.
-
-Append the block at the very end on its own line, without a code fence or any text after it. Each <label> is a clear action in 1–3 words. Each <prompt> is the full follow-up written in the user's voice, with as much context as needed. Use XML escaping inside fields, including &amp; for &, &lt; for <, and &gt; for >. Repeat <follow_up> for each option.
-
-<follow_ups>
-<follow_up>
-<label>Review changes</label>
-<prompt>Review the changes you just made against the original requirements and flag any regressions.</prompt>
-</follow_up>
-</follow_ups>"#,
-        )
-    }
-}
-
 use roxmltree::{Document, Node};
 
 const START: &str = "\n<follow_ups>";
