@@ -117,9 +117,33 @@ struct CatalogPage {
     has_more: bool,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Ranking {
+    #[default]
+    AllTime,
+    Trending,
+    Hot,
+}
+
+impl Ranking {
+    const TABS: [(Self, &'static str); 3] = [
+        (Self::AllTime, "All time"),
+        (Self::Trending, "Trending"),
+        (Self::Hot, "Hot"),
+    ];
+
+    fn path(self) -> &'static str {
+        match self {
+            Self::AllTime => "all-time",
+            Self::Trending => "trending",
+            Self::Hot => "hot",
+        }
+    }
+}
+
 #[derive(Clone)]
 enum Request {
-    Browse(usize),
+    Browse(Ranking, usize),
     Search(String),
 }
 
@@ -128,7 +152,9 @@ impl Request {
         // Use the public directory endpoints used by the skills.sh website.
         // The documented v1 endpoints require a Vercel project token.
         let mut url = match &self {
-            Self::Browse(page) => Url::parse(&format!("{CATALOG}/api/skills/all-time/{page}"))?,
+            Self::Browse(ranking, page) => {
+                Url::parse(&format!("{CATALOG}/api/skills/{}/{page}", ranking.path()))?
+            }
             Self::Search(_) => Url::parse(&format!("{CATALOG}/api/search"))?,
         };
         if let Self::Search(query) = &self {
@@ -144,6 +170,7 @@ pub(super) struct Skills {
     input: Entity<InputState>,
     executor: tokio::runtime::Handle,
     query: String,
+    ranking: Ranking,
     rows: Vec<Skill>,
     next_page: Option<usize>,
     failed: Option<Request>,
@@ -165,17 +192,9 @@ impl Skills {
                 let query = value.trim();
                 if view.query != query {
                     view.query = query.to_owned();
-                    view.rows.clear();
-                    view.next_page = None;
-                    view.failed = None;
-                    view.pending = None;
-                    view.scroll
-                        .0
-                        .borrow()
-                        .base_handle
-                        .set_offset(Point::default());
+                    view.reset_results();
                     if query.is_empty() {
-                        view.load(Request::Browse(0), cx);
+                        view.load(Request::Browse(view.ranking, 0), cx);
                     } else if query.chars().count() >= 2 {
                         view.load(Request::Search(query.to_owned()), cx);
                     }
@@ -188,6 +207,7 @@ impl Skills {
             input,
             executor,
             query: String::new(),
+            ranking: Ranking::default(),
             rows: Vec::new(),
             next_page: None,
             failed: None,
@@ -195,6 +215,18 @@ impl Skills {
             scroll: UniformListScrollHandle::new(),
             detail: None,
         }
+    }
+
+    fn reset_results(&mut self) {
+        self.rows.clear();
+        self.next_page = None;
+        self.failed = None;
+        self.pending = None;
+        self.scroll
+            .0
+            .borrow()
+            .base_handle
+            .set_offset(Point::default());
     }
 
     fn load(&mut self, request: Request, cx: &mut Context<Self>) {
@@ -209,7 +241,7 @@ impl Skills {
                 match page {
                     Ok(Ok(page)) => {
                         view.next_page = match request {
-                            Request::Browse(index) if page.has_more => Some(index + 1),
+                            Request::Browse(_, index) if page.has_more => Some(index + 1),
                             _ => None,
                         };
                         view.rows.extend(page.skills);
@@ -252,7 +284,7 @@ impl Skills {
                         .small()
                         .label("Load more")
                         .on_click(cx.listener(move |view, _, _, cx| {
-                            view.load(Request::Browse(page), cx);
+                            view.load(Request::Browse(view.ranking, page), cx);
                         }))
                 ))
             })
@@ -330,11 +362,30 @@ impl Render for Skills {
                             .prefix(Icon::new(IconName::Search))
                             .cleanable(true)
                     ))
-                    .child(label(if browse {
-                        "Popular skills"
-                    } else {
-                        "Search results"
-                    })),
+                    .when(browse, |header| {
+                        header.child(h_flex().gap_1().children(Ranking::TABS.map(
+                            |(ranking, title)| {
+                                control!(
+                                    title,
+                                    crate::ui::choice(
+                                        ranking.path(),
+                                        title,
+                                        self.ranking == ranking
+                                    )
+                                    .on_click(cx.listener(
+                                        move |view, _, _, cx| {
+                                            if view.ranking != ranking {
+                                                view.ranking = ranking;
+                                                view.reset_results();
+                                                view.load(Request::Browse(ranking, 0), cx);
+                                            }
+                                        }
+                                    ))
+                                )
+                            },
+                        )))
+                    })
+                    .when(!browse, |header| header.child(label("Search results"))),
             )
             .child(
                 crate::ui::keyboard_scroll_viewport("skills-list", &self.scroll, window, cx)
@@ -373,7 +424,7 @@ impl Desktop {
         let skills = self.skills.get_or_insert_with(|| {
             cx.new(|cx| {
                 let mut skills = Skills::new(self.executor.clone(), window, cx);
-                skills.load(Request::Browse(0), cx);
+                skills.load(Request::Browse(skills.ranking, 0), cx);
                 skills
             })
         });
