@@ -77,8 +77,17 @@ def check_general(executable, state, env):
 
 
 def check_generated_titles(executable, state, env):
-    env = dict(env, BEAR_GENERATE_TITLES="1",
+    env = dict(env, BEAR_GENERATE_TITLES="0",
                HUGGLER_CODEX=str(ROOT / "tests/fixtures/context-provider.py"))
+    toggle_titles = [
+        {"key": "cmd-,"}, {"click": "General"}, {"click": "Generate conversation titles"},
+        {"click": "Back to Settings"}, {"click": "Back to workspace"},
+    ]
+    prefs = state / "preferences.json"
+    run_window(executable, state, [
+        {"resize": [640, 440]}, *toggle_titles,
+    ], env)
+    assert json.loads(prefs.read_text())["generateConversationTitles"] is True
     run_window(executable, state, [
         {"resize": [1120, 740]},
         {"click": "First message"}, {"type": "Please investigate why the upload stalls."},
@@ -88,9 +97,16 @@ def check_generated_titles(executable, state, env):
         {"key": "cmd-shift-n"}, {"click": "Conversation name"}, {"type": "My title"},
         {"click": "Send first message"}, {"see": "thread/My title"}, {"contains": "Codex/reply"},
     ], env)
+    run_window(executable, state, [
+        *toggle_titles,
+        {"key": "cmd-n"}, {"click": "First message"}, {"type": "Please investigate why the upload stalls."},
+        {"click": "Send first message"}, {"see": "thread/Investigate why the upload stalls"},
+        {"contains": "Codex/reply"},
+    ], dict(env, BEAR_GENERATE_TITLES="1"))
+    assert json.loads(prefs.read_text())["generateConversationTitles"] is False
     with sqlite3.connect(state / "huggler.sqlite3") as db:
         assert db.execute("SELECT name FROM thread ORDER BY rowid").fetchall() == [
-            ("Upload stall investigation",), ("My title",),
+            ("Upload stall investigation",), ("My title",), ("Investigate why the upload stalls",),
         ]
     frames = (json.loads(line) for log in state.rglob("frames.ndjson")
               for line in log.read_text().splitlines())

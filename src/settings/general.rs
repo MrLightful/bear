@@ -118,6 +118,24 @@ impl Settings {
                 cx,
             ))
             .child(setting(
+                "Generate conversation titles",
+                "Let Codex suggest a title in the background for new local conversations without a custom title.",
+                control!(
+                    "Generate conversation titles",
+                    toggle(
+                        "generate-conversation-titles",
+                        "Generate conversation titles",
+                        self.prefs.generates_conversation_titles(),
+                    )
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        let mut prefs = view.prefs.clone();
+                        prefs.generate_conversation_titles = Some(!prefs.generates_conversation_titles());
+                        view.persist(prefs, cx);
+                    }))
+                ),
+                cx,
+            ))
+            .child(setting(
                 "Follow-up behavior",
                 "Steer sends text into a running Codex turn. Other follow-ups queue.",
                 h_flex().gap_1().children(follow_ups),

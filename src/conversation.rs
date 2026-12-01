@@ -1134,7 +1134,11 @@ impl Desktop {
         let launch_name = name.clone();
         let (report_stage, mut stages) = tokio::sync::mpsc::unbounded_channel();
         let title_provider = (derive_title
-            && std::env::var("BEAR_GENERATE_TITLES").as_deref() == Ok("1"))
+            && self
+                .settings
+                .read(cx)
+                .preferences()
+                .generates_conversation_titles())
         .then(|| {
             runtime
                 .provider_instances()
