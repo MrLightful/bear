@@ -10,6 +10,7 @@ macro_rules! control {
     }};
 }
 
+mod agent_instructions;
 mod assets;
 mod changes;
 mod file_icons;
@@ -100,7 +101,10 @@ fn main() -> Result<()> {
     };
     let mut options = paths.runtime_options()?;
     options.agent_tools = true;
-    options.prompt_suggestions = std::env::var("HUGGLER_PROMPT_SUGGESTIONS").as_deref() == Ok("1");
+    let prompt_suggestions = std::env::var("HUGGLER_PROMPT_SUGGESTIONS").as_deref() != Ok("0");
+    options.output.text = Arc::new(agent_instructions::AgentInstructions::new(
+        prompt_suggestions,
+    ));
     options.codex.workspace_write = true;
     let state = paths.state_dir();
     options.codex.executable = std::env::var_os("HUGGLER_CODEX")

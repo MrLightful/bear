@@ -114,10 +114,23 @@ fn inventory(runtime: &Huggler, prefs: &Preferences, managed_root: &Path) -> Res
             .cleanup = Some((entry.outcome, entry.reason));
     }
     for (path, count) in checkouts {
-        if prefs.worktree_projects.contains_key(&path) || rows.contains_key(&path) {
-            rows.entry(path.clone())
-                .or_insert_with(|| Worktree::at(path))
-                .conversations = count;
+        if let Some(row) = rows.get_mut(&path) {
+            row.conversations += count;
+        } else if prefs.worktree_projects.contains_key(&path) {
+            let mut linked = rows
+                .range_mut(path.clone()..)
+                .take_while(|(checkout, _)| checkout.starts_with(&path))
+                .filter(|(checkout, _)| checkout.parent() == Some(path.as_path()))
+                .peekable();
+            if linked.peek().is_some() {
+                for (_, row) in linked {
+                    row.conversations += count;
+                }
+            } else {
+                let mut row = Worktree::at(path.clone());
+                row.conversations = count;
+                rows.insert(path, row);
+            }
         }
     }
     Ok(rows.into_values().collect())

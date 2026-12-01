@@ -3,6 +3,7 @@ mod attachments;
 mod backlog;
 mod document_tabs;
 mod file_tree;
+pub(crate) mod follow_ups;
 mod launch_workspace;
 pub(crate) mod markdown_view;
 mod mcp_status;
@@ -102,7 +103,7 @@ struct Workspace {
     traces: traces::Traces,
     draft: Entity<InputState>,
     queue: queue::MessageQueue,
-    side_chat: Option<side_chat::SideChat>,
+    side_chats: side_chat::SideChats,
     attachments: Attachments,
     errors: Vec<ConversationError>,
     questions: HashMap<huggler::RequestId, Entity<Questions>>,
@@ -188,7 +189,7 @@ pub struct Desktop {
     thread_updates: Option<Task<()>>,
     history_scroll: ScrollHandle,
     checkout: Entity<InputState>,
-    picked_checkout: Option<PathBuf>,
+    picked_checkout: Option<projects::CheckoutSelection>,
     project_picker: Option<Entity<ListState<projects::ProjectPicker>>>,
     checkout_browse: Option<Task<()>>,
     launch_workspace: LaunchWorkspace,
@@ -380,8 +381,9 @@ impl Desktop {
         };
         cx.subscribe(&view.checkout, |view, input, event, cx| {
             if matches!(event, InputEvent::Change) {
-                if view.picked_checkout.as_ref().is_some_and(|path| {
-                    path.as_os_str() != std::ffi::OsStr::new(input.read(cx).value().as_str())
+                if view.picked_checkout.as_ref().is_some_and(|selection| {
+                    selection.path().as_os_str()
+                        != std::ffi::OsStr::new(input.read(cx).value().as_str())
                 }) {
                     view.picked_checkout = None;
                 }
@@ -692,11 +694,7 @@ impl Desktop {
         self.launch_workspace.close_picker();
         self.current = Some(snapshot);
         self.side_chat_updates = None;
-        self.restore_side_chat(&id, window, cx);
-        if self.workspace_tab == WorkspaceTab::SideChat && self.workspaces[&id].side_chat.is_none()
-        {
-            self.workspace_tab = WorkspaceTab::Changes;
-        }
+        self.restore_side_chats(&id, window, cx);
         self.refresh_traces(None);
         self.pull_request = None;
         self.watch_pull_request(cx);
@@ -760,13 +758,22 @@ impl Desktop {
     ) -> huggler::Result<()> {
         if !self.workspaces.contains_key(id) {
             let root = self.runtime.thread_checkout(id)?;
-            let worktree_initialized = launch_workspace::has_worktree_record(
+            let repositories = launch_workspace::worktree_repositories(
                 self.selection_file.parent().expect("state directory"),
                 id,
                 &root,
             );
+            let worktree_initialized = repositories.is_some();
             let approvals_file = self.selection_file.with_file_name("file-approvals.json");
-            let changes = cx.new(|cx| Changes::new(root.clone(), approvals_file, id.0.clone(), cx));
+            let changes = cx.new(|cx| {
+                Changes::new(
+                    root.clone(),
+                    repositories.unwrap_or_default(),
+                    approvals_file,
+                    id.0.clone(),
+                    cx,
+                )
+            });
             let files = cx.new(|_| FileTree::new(root.clone()));
             let thread = id.clone();
             cx.subscribe_in(&files, window, move |view, _, action, window, cx| {
@@ -851,7 +858,7 @@ impl Desktop {
                     traces: traces::Traces::default(),
                     draft,
                     queue: queue::MessageQueue::default(),
-                    side_chat: None,
+                    side_chats: Default::default(),
                     attachments: Attachments::default(),
                     errors: Vec::new(),
                     questions: HashMap::new(),
@@ -917,13 +924,27 @@ impl Desktop {
         Ok(())
     }
 
-    fn choose_checkout(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let changed = self.launch_checkout(cx) != path;
-        self.picked_checkout = (!path.as_os_str().is_empty()).then(|| path.clone());
-        if changed || self.checkout.read(cx).value().as_str() != path.to_string_lossy().as_ref() {
+    fn choose_checkout(
+        &mut self,
+        selection: projects::CheckoutSelection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path = selection.path().clone();
+        let changed = self.picked_checkout.as_ref() != Some(&selection);
+        self.picked_checkout = Some(selection);
+        if self.checkout.read(cx).value().as_str() != path.to_string_lossy().as_ref() {
             self.checkout.update(cx, |input, cx| {
                 input.set_value(path.to_string_lossy().into_owned(), window, cx)
             });
+        } else if changed {
+            // Changing between a project and its primary checkout can leave
+            // the text unchanged, so the input won't reset the branch controls.
+            self.launch_workspace = LaunchWorkspace::default();
+            self.load_launch_branches(false, cx);
+            self.suggestions = Default::default();
+        }
+        if changed {
             self.branch
                 .update(cx, |input, cx| input.set_value("", window, cx));
         }
@@ -1067,7 +1088,14 @@ impl Desktop {
             name.to_owned()
         };
         let checkout = self.launch_checkout(cx);
-        let workspace_mode = if checkout.as_os_str().is_empty() {
+        let repositories = self
+            .launch_project(cx)
+            .filter(|project| !project.repositories.is_empty())
+            .map(|project| project.checkouts().cloned().collect::<Vec<_>>())
+            .unwrap_or_default();
+        let workspace_mode = if !repositories.is_empty() {
+            WorkspaceMode::Worktree
+        } else if checkout.as_os_str().is_empty() {
             WorkspaceMode::Current
         } else {
             self.launch_workspace.requested_mode()
@@ -1079,6 +1107,7 @@ impl Desktop {
             project_name: self.launch_project_name(cx),
             checkout,
             checkout_root: None,
+            repositories,
             workspace_mode,
             selected_branch: self
                 .launch_workspace
@@ -1123,6 +1152,7 @@ impl Desktop {
             message,
             checkout,
             checkout_root,
+            repositories,
             workspace_mode,
             selected_branch,
             branch,
@@ -1190,6 +1220,44 @@ impl Desktop {
             if saved_draft.is_some() && workspace_mode == WorkspaceMode::Worktree {
                 let _ = report_stage.send(Some(WorktreeStage::ResolveBase));
             }
+            let open = |project: &huggler::Project| {
+                runtime.dispatch(Command {
+                    id: CommandId(Uuid::new_v4().to_string()),
+                    thread_id: thread.clone(),
+                    action: Action::LaunchModelSelection {
+                        project: project.id.clone(),
+                        instance,
+                        name: name.clone(),
+                        model,
+                        options: model_options,
+                    },
+                })
+            };
+            if let Some(primary) = repositories.first() {
+                fs::create_dir_all(&scratch_root)?;
+                let workspace = launch_workspace::ProjectWorktrees::prepare(
+                    &runtime,
+                    &scratch_root,
+                    &thread,
+                    &repositories,
+                    |stage| {
+                        let _ = report_stage.send(Some(stage));
+                    },
+                )?;
+                let setup_record = match workspace.record(&state, &thread) {
+                    Ok(path) => path,
+                    Err(error) => return Err(workspace.cleanup(error)),
+                };
+                if let Err(error) = open(&workspace.project) {
+                    let _ = fs::remove_file(setup_record);
+                    return Err(workspace.cleanup(error.into()));
+                }
+                return Ok((
+                    send(),
+                    Some((workspace.project.root, primary.clone())),
+                    None,
+                ));
+            }
             let source = if scratch {
                 fs::create_dir_all(&scratch_root)?;
                 let mut path = scratch_root.join(&thread.0);
@@ -1230,17 +1298,7 @@ impl Desktop {
                 let _ = report_stage.send(Some(WorktreeStage::OpenConversation));
                 launch_workspace::record_worktree(&state, &thread, &project.root)
             });
-            if let Err(error) = runtime.dispatch(Command {
-                id: CommandId(Uuid::new_v4().to_string()),
-                thread_id: thread.clone(),
-                action: Action::LaunchModelSelection {
-                    project: project.id.clone(),
-                    instance,
-                    name,
-                    model,
-                    options: model_options,
-                },
-            }) {
+            if let Err(error) = open(&project) {
                 let error = error.into();
                 return Err(if allocated {
                     if let Some(Ok(path)) = setup_record {
@@ -1387,7 +1445,7 @@ impl Desktop {
                 self.open_side_chat(prompt, window, cx);
             } else if let Some(references) = attachments.side_chat_references(&text) {
                 let parent = thread.id.clone();
-                self.reveal_side_chat(&parent, window, cx);
+                self.new_side_chat(&parent, window, cx);
                 self.prompt
                     .update(cx, |input, cx| input.set_value(references, window, cx));
             } else {
@@ -1660,28 +1718,19 @@ impl Desktop {
                     WorkspaceTab::SideChat,
                 ]
                 .into_iter()
-                .filter(|tab| {
-                    *tab != WorkspaceTab::SideChat
-                        || self
-                            .current
-                            .as_ref()
-                            .is_some_and(|thread| self.workspaces[&thread.id].side_chat.is_some())
-                })
                 .map(|tab| {
                     let label = tab.label();
                     let needs_attention = tab == WorkspaceTab::SideChat
-                        && self.current.as_ref().is_some_and(|thread| {
-                            let id = side_chat::thread_id(&thread.id);
-                            self.threads.iter().any(|summary| {
-                                summary.id == id && side_chat::needs_attention(summary)
-                            })
-                        });
+                        && self
+                            .current
+                            .as_ref()
+                            .is_some_and(|thread| self.side_chat_needs_input(&thread.id));
                     control!(
                         format!("{label} tab"),
                         Button::new(label)
                             .label(label)
                             .when(needs_attention, |button| button
-                                .icon(IconName::TriangleAlert)
+                                .icon(sidebar::Section::Attention.icon(cx))
                                 .tooltip("Side chat needs input"))
                             .ghost()
                             .small()
@@ -1699,7 +1748,7 @@ impl Desktop {
                                     let workspace = &view.workspaces[&thread.id];
                                     tab.refresh(workspace, cx);
                                     if tab == WorkspaceTab::SideChat
-                                        && let Some(side) = &workspace.side_chat
+                                        && let Some(side) = workspace.side_chats.active()
                                     {
                                         side.draft.focus_handle(cx).focus(window);
                                     }
@@ -1919,7 +1968,9 @@ impl Desktop {
                     ),
             )
             .when(
-                !checkout_empty && self.launch_workspace.mode() == WorkspaceMode::Worktree,
+                !checkout_empty
+                    && !self.is_multi_repo_launch(cx)
+                    && self.launch_workspace.mode() == WorkspaceMode::Worktree,
                 |row| {
                     row.child(
                         div()
@@ -2132,24 +2183,6 @@ impl Desktop {
                     .on_drop(cx.listener(Self::drop_attachments))
                     .mx_4()
                     .mb_2()
-                    .when_some(
-                        last_run.and_then(|run| run.prompt_suggestion.clone()),
-                        |row, hint| {
-                            row.child(control!(
-                                "Suggested reply",
-                                Button::new("suggestion").label(hint.clone()).on_click(
-                                    cx.listener(move |view, _, window, cx| {
-                                        if view.prompt.read(cx).value().is_empty() {
-                                            view.prompt.update(cx, |input, cx| {
-                                                input.set_value(hint.clone(), window, cx)
-                                            });
-                                            view.prompt.focus_handle(cx).focus(window);
-                                        }
-                                    })
-                                )
-                            ))
-                        },
-                    )
                     .child(message_input)
                     .children(self.attachment_list(attachments, cx))
                     .child(

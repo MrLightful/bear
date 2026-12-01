@@ -8,19 +8,6 @@ import subprocess
 import tomllib
 
 
-def source_url(name, version, source):
-    if source == "registry+https://github.com/rust-lang/crates.io-index":
-        return f"https://crates.io/api/v1/crates/{name}/{version}/download"
-    # Huggler can be pinned to a reviewed Git revision before its crates.io release.
-    match = re.fullmatch(
-        r"git\+https://github\.com/MrLightful/huggler\.git\?rev=([0-9a-f]{40})#\1",
-        source,
-    )
-    if name == "huggler" and match:
-        return f"https://github.com/MrLightful/huggler/archive/{match[1]}.tar.gz"
-    raise ValueError(f"Verify source distribution for {name} {version}")
-
-
 def write_notices(root, resources, target, features, *, manifest="Cargo.toml", component="desktop"):
     resources.mkdir()
     shutil.copyfile(root / "LICENSE", resources / "LICENSE.txt")
@@ -46,11 +33,21 @@ def write_notices(root, resources, target, features, *, manifest="Cargo.toml", c
         name, version = package["name"], package["version"]
         if package["source"] is None:
             continue
-        url = source_url(name, version, package["source"])
+        if package["source"] == "registry+https://github.com/rust-lang/crates.io-index":
+            source_url = f"https://crates.io/api/v1/crates/{name}/{version}/download"
+        else:
+            # Huggler is pinned to a full commit until the host hook is released.
+            huggler_pin = re.fullmatch(
+                r"git\+https://github\.com/MrLightful/huggler\.git\?rev=([0-9a-f]{40})#\1",
+                package["source"],
+            )
+            if name != "huggler" or huggler_pin is None:
+                raise ValueError(f"Verify source distribution for {name} {version}")
+            source_url = f"https://github.com/MrLightful/huggler/archive/{huggler_pin[1]}.tar.gz"
         label = f"{name} {version}"
         authors = ", ".join(package["authors"])
         packages[label] = (f"{label} — {item['license']}\n"
-                           f"  {url}\n"
+                           f"  {source_url}\n"
                            + (f"  Manifest authors: {authors}\n" if authors else ""))
         folder = Path(package["manifest_path"]).parent
         for path in folder.rglob("*"):

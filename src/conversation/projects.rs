@@ -8,26 +8,24 @@ use gpui_component::{
 };
 use std::path::Path;
 
-pub(super) struct ProjectPicker {
-    checkouts: Vec<ProjectCheckout>,
-    selected: PathBuf,
-    matches: Vec<usize>,
+#[derive(PartialEq, Eq)]
+pub(super) enum CheckoutSelection {
+    Project(PathBuf),
+    Checkout(PathBuf),
 }
 
-struct ProjectCheckout {
-    label: String,
-    root: PathBuf,
-}
-
-fn checkout_label(project: &SavedProject, root: &Path) -> String {
-    if project.repositories.is_empty() {
-        return project.name.clone();
+impl CheckoutSelection {
+    pub fn path(&self) -> &PathBuf {
+        match self {
+            Self::Project(path) | Self::Checkout(path) => path,
+        }
     }
-    let repository = root
-        .file_name()
-        .unwrap_or(root.as_os_str())
-        .to_string_lossy();
-    format!("{} / {repository}", project.name)
+}
+
+pub(super) struct ProjectPicker {
+    projects: Vec<SavedProject>,
+    selected: Option<PathBuf>,
+    matches: Vec<usize>,
 }
 
 fn project_path_label(path: &Path) -> String {
@@ -59,8 +57,17 @@ impl ListDelegate for ProjectPicker {
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Option<ListItem> {
-        let project = &self.checkouts[*self.matches.get(ix.row)?];
-        let path = project.root.display().to_string();
+        let project = &self.projects[*self.matches.get(ix.row)?];
+        let paths = project
+            .checkouts()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let detail = if project.repositories.is_empty() {
+            project_path_label(&project.root)
+        } else {
+            format!("{} repositories", project.repositories.len() + 1)
+        };
         let row = h_flex()
             .id("project-row")
             .w_full()
@@ -72,27 +79,22 @@ impl ListDelegate for ProjectPicker {
                     .flex_1()
                     .min_w_0()
                     .items_start()
-                    .child(label(project.label.clone()).w_full().truncate())
-                    .child(
-                        hint(project_path_label(&project.root), cx)
-                            .w_full()
-                            .text_xs()
-                            .truncate(),
-                    ),
+                    .child(label(project.name.clone()).w_full().truncate())
+                    .child(hint(detail, cx).w_full().text_xs().truncate()),
             )
             .child(
                 div()
                     .w_5()
                     .flex_shrink_0()
-                    .when(project.root == self.selected, |mark| {
+                    .when(self.selected.as_ref() == Some(&project.root), |mark| {
                         mark.child(Icon::new(IconName::Check).small())
                     }),
             )
-            .tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx));
+            .tooltip(move |window, cx| Tooltip::new(paths.clone()).build(window, cx));
         Some(
             ListItem::new(ix.row)
                 .rounded_md()
-                .child(control!(format!("project/{}", project.label), row)),
+                .child(control!(format!("project/{}", project.name), row)),
         )
     }
 
@@ -102,7 +104,7 @@ impl ListDelegate for ProjectPicker {
         cx: &mut Context<ListState<Self>>,
     ) -> impl IntoElement {
         hint(
-            if self.checkouts.is_empty() {
+            if self.projects.is_empty() {
                 "No saved projects"
             } else {
                 "No matching projects"
@@ -120,16 +122,14 @@ impl ListDelegate for ProjectPicker {
     ) -> Task<()> {
         let query = query.to_lowercase();
         self.matches = self
-            .checkouts
+            .projects
             .iter()
             .enumerate()
             .filter_map(|(index, project)| {
-                (project.label.to_lowercase().contains(&query)
+                (project.name.to_lowercase().contains(&query)
                     || project
-                        .root
-                        .to_string_lossy()
-                        .to_lowercase()
-                        .contains(&query))
+                        .checkouts()
+                        .any(|root| root.to_string_lossy().to_lowercase().contains(&query)))
                 .then_some(index)
             })
             .collect();
@@ -179,8 +179,8 @@ impl Desktop {
     }
 
     pub(super) fn launch_checkout(&self, cx: &App) -> PathBuf {
-        if let Some(path) = &self.picked_checkout {
-            return path.clone();
+        if let Some(selection) = &self.picked_checkout {
+            return selection.path().clone();
         }
         let checkout = self.checkout.read(cx).value();
         let path = Path::new(checkout.as_str());
@@ -196,12 +196,25 @@ impl Desktop {
         }
     }
 
-    pub(super) fn launch_project_name(&self, cx: &App) -> Option<String> {
-        let root = self.launch_checkout(cx);
+    pub(super) fn launch_project<'a>(&self, cx: &'a App) -> Option<&'a SavedProject> {
+        let Some(CheckoutSelection::Project(root)) = &self.picked_checkout else {
+            return None;
+        };
         self.settings
             .read(cx)
-            .saved_checkout_project(&root)
-            .map(|project| checkout_label(project, &root))
+            .saved_checkout_project(root)
+            .filter(|project| project.root == *root)
+    }
+
+    pub(super) fn is_multi_repo_launch(&self, cx: &App) -> bool {
+        self.launch_project(cx)
+            .is_some_and(|project| !project.repositories.is_empty())
+    }
+
+    pub(super) fn launch_project_name(&self, cx: &App) -> Option<String> {
+        let root = self.launch_checkout(cx);
+        self.launch_project(cx)
+            .map(|project| project.name.clone())
             .or_else(|| {
                 root.file_name()
                     .map(|name| name.to_string_lossy().into_owned())
@@ -282,7 +295,11 @@ impl Desktop {
                                     .icon(IconName::Minus)
                                     .label("Start without a project")
                                     .on_click(cx.listener(|view, _, window, cx| {
-                                        view.choose_checkout(PathBuf::new(), window, cx);
+                                        view.choose_checkout(
+                                            CheckoutSelection::Checkout(PathBuf::new()),
+                                            window,
+                                            cx,
+                                        );
                                     }))
                             )),
                     ),
@@ -298,24 +315,14 @@ impl Desktop {
         self.model_picker = None;
         self.mcp_status = None;
         self.launch_workspace.close_picker();
-        let checkouts: Vec<_> = self
-            .settings
-            .read(cx)
-            .saved_projects()
-            .iter()
-            .flat_map(|project| {
-                project.checkouts().map(|root| ProjectCheckout {
-                    label: checkout_label(project, root),
-                    root: root.clone(),
-                })
-            })
-            .collect();
-        let selected = self.launch_checkout(cx);
+        let settings = self.settings.read(cx);
+        let projects = settings.saved_projects().to_vec();
+        let selected = self.launch_project(cx).map(|project| project.root.clone());
         let list = cx.new(|cx| {
-            let matches = (0..checkouts.len()).collect();
+            let matches = (0..projects.len()).collect();
             let mut state = ListState::new(
                 ProjectPicker {
-                    checkouts,
+                    projects,
                     selected,
                     matches,
                 },
@@ -334,7 +341,11 @@ impl Desktop {
                 ListEvent::Confirm(ix) => {
                     let picker = list.read(cx).delegate();
                     if let Some(index) = picker.matches.get(ix.row) {
-                        view.choose_checkout(picker.checkouts[*index].root.clone(), window, cx);
+                        view.choose_checkout(
+                            CheckoutSelection::Project(picker.projects[*index].root.clone()),
+                            window,
+                            cx,
+                        );
                     }
                 }
                 ListEvent::Cancel => view.close_project_picker(window, cx),
@@ -379,7 +390,17 @@ impl Desktop {
                             {
                                 view.report_error(format!("{error:#}"), cx);
                             } else {
-                                view.choose_checkout(root.clone(), window, cx);
+                                let selection = if save {
+                                    let project =
+                                        view.settings.read(cx).saved_checkout_project(root);
+                                    CheckoutSelection::Project(project.map_or_else(
+                                        || root.clone(),
+                                        |project| project.root.clone(),
+                                    ))
+                                } else {
+                                    CheckoutSelection::Checkout(root.clone())
+                                };
+                                view.choose_checkout(selection, window, cx);
                             }
                         }
                     }

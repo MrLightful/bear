@@ -1,4 +1,6 @@
 use super::*;
+use crate::changes::ReviewRepository;
+use anyhow::{Context as _, ensure};
 use gpui_component::{
     IndexPath,
     list::{List, ListDelegate, ListEvent, ListItem},
@@ -38,22 +40,56 @@ pub(super) fn record_worktree(
     thread: &ThreadId,
     root: &Path,
 ) -> anyhow::Result<PathBuf> {
+    write_worktree_record(state, thread, root)
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ProjectWorktreeRecord {
+    root: PathBuf,
+    repositories: Vec<ReviewRepository>,
+}
+
+fn write_worktree_record(
+    state: &Path,
+    thread: &ThreadId,
+    record: &(impl serde::Serialize + ?Sized),
+) -> anyhow::Result<PathBuf> {
     let path = worktree_record(state, thread)?;
     let directory = path.parent().expect("worktree history directory");
     fs::create_dir_all(directory)?;
     let mut pending = tempfile::NamedTempFile::new_in(directory)?;
-    serde_json::to_writer(&mut pending, root)?;
+    serde_json::to_writer(&mut pending, record)?;
     pending.as_file().sync_all()?;
     pending.persist(&path)?;
     Ok(path)
 }
 
-pub(super) fn has_worktree_record(state: &Path, thread: &ThreadId, root: &Path) -> bool {
-    worktree_record(state, thread)
-        .ok()
-        .and_then(|path| fs::File::open(path).ok())
-        .and_then(|file| serde_json::from_reader::<_, PathBuf>(file).ok())
-        .is_some_and(|checkout| checkout == root)
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum WorktreeRecord {
+    Project(ProjectWorktreeRecord),
+    Single(PathBuf),
+}
+
+pub(super) fn worktree_repositories(
+    state: &Path,
+    thread: &ThreadId,
+    root: &Path,
+) -> Option<Vec<ReviewRepository>> {
+    let file = fs::File::open(worktree_record(state, thread).ok()?).ok()?;
+    match serde_json::from_reader(file).ok()? {
+        WorktreeRecord::Single(checkout) if checkout == root => Some(Vec::new()),
+        WorktreeRecord::Project(project) if project.root == root => project
+            .repositories
+            .iter()
+            .all(|repository| {
+                let mut components = repository.folder.components();
+                matches!(components.next(), Some(std::path::Component::Normal(_)))
+                    && components.next().is_none()
+            })
+            .then_some(project.repositories),
+        _ => None,
+    }
 }
 
 fn worktree_record(state: &Path, thread: &ThreadId) -> anyhow::Result<PathBuf> {
@@ -69,8 +105,8 @@ pub(super) fn worktree_setup(current: WorktreeStage, title: Option<&str>, cx: &A
         "Setting up worktree"
     };
     let steps = [
-        (WorktreeStage::ResolveBase, "Select base branch"),
-        (WorktreeStage::Checkout, "Create branch and check out files"),
+        (WorktreeStage::ResolveBase, "Resolve Git base"),
+        (WorktreeStage::Checkout, "Check out repository files"),
         (WorktreeStage::OpenConversation, "Open conversation"),
     ];
     v_flex()
@@ -208,7 +244,7 @@ pub(super) fn conversation_title(message: &str, attachment: Option<&str>) -> Str
 
 #[cfg(test)]
 mod tests {
-    use super::{conversation_title, has_worktree_record, record_worktree};
+    use super::{conversation_title, record_worktree, worktree_repositories};
     use huggler::ThreadId;
     use uuid::Uuid;
 
@@ -220,11 +256,11 @@ mod tests {
         let checkout = state.path().join("new worktree");
         let original = state.path().join("original checkout");
 
-        assert!(!has_worktree_record(state.path(), &thread, &checkout));
+        assert!(worktree_repositories(state.path(), &thread, &checkout).is_none());
         record_worktree(state.path(), &thread, &checkout)?;
-        assert!(has_worktree_record(state.path(), &thread, &checkout));
-        assert!(!has_worktree_record(state.path(), &thread, &original));
-        assert!(!has_worktree_record(state.path(), &other_thread, &checkout));
+        assert!(worktree_repositories(state.path(), &thread, &checkout).is_some());
+        assert!(worktree_repositories(state.path(), &thread, &original).is_none());
+        assert!(worktree_repositories(state.path(), &other_thread, &checkout).is_none());
         Ok(())
     }
 
@@ -349,6 +385,132 @@ pub(super) fn prepare(
     Ok((project, true))
 }
 
+pub(super) fn project_checkout_names(repositories: &[PathBuf]) -> Vec<PathBuf> {
+    let mut used = HashSet::new();
+    repositories
+        .iter()
+        .map(|source| {
+            let name = source
+                .file_name()
+                .and_then(|name| name.to_str())
+                .filter(|name| !name.eq_ignore_ascii_case(".git"))
+                .unwrap_or("repository");
+            let mut folder = name.to_owned();
+            let mut suffix = 2;
+            while !used.insert(folder.to_lowercase()) {
+                folder = format!("{name}-{suffix}");
+                suffix += 1;
+            }
+            folder.into()
+        })
+        .collect()
+}
+
+pub(super) struct ProjectWorktrees {
+    pub project: Project,
+    checkouts: Vec<(PathBuf, PathBuf)>,
+}
+
+impl ProjectWorktrees {
+    pub fn prepare(
+        runtime: &Huggler,
+        scratch_root: &Path,
+        thread: &ThreadId,
+        repositories: &[PathBuf],
+        report_stage: impl Fn(WorktreeStage),
+    ) -> anyhow::Result<Self> {
+        let mut sources = Vec::with_capacity(repositories.len());
+        for (root, folder) in repositories
+            .iter()
+            .zip(project_checkout_names(repositories))
+        {
+            let branches = git::branches(root)
+                .with_context(|| format!("Could not open repository {}", root.display()))?;
+            ensure!(
+                branches.root.canonicalize()? == *root,
+                "The saved repository {} has moved.",
+                root.display()
+            );
+            let base = branches.default.with_context(|| {
+                format!(
+                    "Create an initial commit in {} before starting this project.",
+                    root.display()
+                )
+            })?;
+            sources.push((root, folder, base));
+        }
+
+        let root = scratch_root.join(format!("{thread}-{}", Uuid::new_v4()));
+        let project = runtime.create_scratch(&root)?;
+        let mut workspace = Self {
+            project,
+            checkouts: Vec::with_capacity(sources.len()),
+        };
+        report_stage(WorktreeStage::Checkout);
+        if let Err(error) = workspace.checkout(sources) {
+            return Err(workspace.cleanup(error));
+        }
+        report_stage(WorktreeStage::OpenConversation);
+        Ok(workspace)
+    }
+
+    fn checkout(&mut self, sources: Vec<(&PathBuf, PathBuf, git::Branch)>) -> anyhow::Result<()> {
+        for (source, folder, base) in sources {
+            let path = self.project.root.join(folder);
+            ensure!(
+                !path.try_exists()?,
+                "Workspace path {} is already in use.",
+                path.display()
+            );
+            self.checkouts.push((source.clone(), path.clone()));
+            git::add_project_worktree(source, &path, &base.reference)
+                .with_context(|| format!("Could not create a worktree for {}", source.display()))?;
+        }
+        Ok(())
+    }
+
+    pub fn record(&self, state: &Path, thread: &ThreadId) -> anyhow::Result<PathBuf> {
+        let repositories = self
+            .checkouts
+            .iter()
+            .map(|(_, path)| {
+                Ok(ReviewRepository {
+                    folder: path.strip_prefix(&self.project.root)?.to_path_buf(),
+                    launch_commit: Some(git::worktree_head(path)?),
+                })
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        write_worktree_record(
+            state,
+            thread,
+            &ProjectWorktreeRecord {
+                root: self.project.root.clone(),
+                repositories,
+            },
+        )
+    }
+
+    pub fn cleanup(self, error: anyhow::Error) -> anyhow::Error {
+        let mut failures = Vec::new();
+        for (source, path) in self.checkouts.into_iter().rev() {
+            if let Err(cleanup) = git::remove_project_worktree(&source, &path) {
+                failures.push(format!("{}: {cleanup:#}", path.display()));
+            }
+        }
+        if let Err(cleanup) = fs::remove_dir(&self.project.root) {
+            failures.push(format!("{}: {cleanup}", self.project.root.display()));
+        }
+        if failures.is_empty() {
+            error
+        } else {
+            anyhow::anyhow!(
+                "{error:#}. Workspace cleanup failed: {}",
+                failures.join("; ")
+            )
+        }
+    }
+}
+
 pub(super) fn release_after_failure(
     runtime: &Huggler,
     project: &Project,
@@ -445,7 +607,7 @@ impl Desktop {
     pub(super) fn load_launch_branches(&mut self, debounce: bool, cx: &mut Context<Self>) {
         let path = self.launch_checkout(cx);
         self.launch_workspace.load = None;
-        if path.as_os_str().is_empty() {
+        if path.as_os_str().is_empty() || self.is_multi_repo_launch(cx) {
             return;
         }
         self.launch_workspace.load = Some(cx.spawn(async move |view, cx| {
@@ -465,6 +627,10 @@ impl Desktop {
     }
 
     pub(super) fn launch_checkout_controls(&self, cx: &Context<Self>) -> Div {
+        if self.is_multi_repo_launch(cx) {
+            let label = "New worktree for each repository";
+            return control!(label, h_flex().child(hint(label, cx)));
+        }
         let mode = self.launch_workspace.mode();
         let can_create_worktree = self
             .launch_workspace

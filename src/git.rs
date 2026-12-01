@@ -130,6 +130,28 @@ pub fn checkout_root(path: &Path) -> Result<PathBuf> {
     file_path(output.strip_suffix(b"\n").unwrap_or(&output))
 }
 
+pub(crate) fn worktree_head(root: &Path) -> Result<String> {
+    let commit = execute(git(root).args(["rev-parse", "--verify", "HEAD^{commit}"]))?;
+    Ok(std::str::from_utf8(&commit)?.trim_end().to_owned())
+}
+
+pub fn add_project_worktree(source: &Path, path: &Path, base: &str) -> Result<()> {
+    execute(
+        git(source)
+            .args(["worktree", "add", "--detach", "--"])
+            .arg(path)
+            .arg(base),
+    )?;
+    Ok(())
+}
+
+pub fn remove_project_worktree(source: &Path, path: &Path) -> Result<()> {
+    if path.try_exists()? {
+        execute(git(source).args(["worktree", "remove", "--"]).arg(path))?;
+    }
+    Ok(())
+}
+
 fn worktree_list(root: &Path) -> Result<Vec<u8>> {
     execute(git(root).args(["worktree", "list", "--porcelain", "-z"]))
 }
@@ -478,15 +500,25 @@ fn comparison_base(root: &Path, head: &str) -> Option<String> {
 }
 
 pub fn changed_files(root: &Path, scope: ChangeScope) -> Result<ChangesSnapshot> {
+    changed_files_from(root, scope, None)
+}
+
+pub(crate) fn changed_files_from(
+    root: &Path,
+    scope: ChangeScope,
+    launch_commit: Option<&str>,
+) -> Result<ChangesSnapshot> {
     let WorkingTree {
         head,
         has_branch,
         mut files,
     } = read_changes(root, None)?;
-    let base = if scope == ChangeScope::All && has_branch {
-        comparison_base(root, &head).unwrap_or_else(|| head.clone())
-    } else {
-        head.clone()
+    let base = match (scope, launch_commit) {
+        (ChangeScope::All, Some(commit)) => commit.to_owned(),
+        (ChangeScope::All, None) if has_branch => {
+            comparison_base(root, &head).unwrap_or_else(|| head.clone())
+        }
+        _ => head.clone(),
     };
     if base != head {
         files = branch_changes(root, &base, files)?;

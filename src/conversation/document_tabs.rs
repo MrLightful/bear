@@ -44,7 +44,7 @@ impl Document {
     fn path(&self) -> Option<&Path> {
         match self {
             Self::File(path) => Some(path),
-            Self::Diff(row) => Some(&row.file.path),
+            Self::Diff(row) => Some(&row.workspace_path),
             Self::Trace(_) => None,
         }
     }
@@ -52,7 +52,9 @@ impl Document {
     fn matches(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::File(a), Self::File(b)) => a == b,
-            (Self::Diff(a), Self::Diff(b)) => a.file.path == b.file.path && a.scope == b.scope,
+            (Self::Diff(a), Self::Diff(b)) => {
+                a.workspace_path == b.workspace_path && a.scope == b.scope
+            }
             (Self::Trace(a), Self::Trace(b)) => a.run_id == b.run_id && a.item.id == b.item.id,
             _ => false,
         }
@@ -76,8 +78,9 @@ impl Document {
     }
 
     fn read_diff(root: &Path, row: &ReviewRow, refresh: bool) -> Result<LoadedDiff> {
+        let checkout = row.repository.checkout(root)?;
         let row = if refresh {
-            let snapshot = git::changed_files(root, row.scope)?;
+            let snapshot = row.repository.snapshot(&checkout, row.scope)?;
             snapshot
                 .files
                 .into_iter()
@@ -86,7 +89,7 @@ impl Document {
                     file,
                     base: snapshot.base,
                     head: snapshot.head,
-                    scope: row.scope,
+                    ..row.clone()
                 })
         } else {
             Some(row.clone())
@@ -101,10 +104,10 @@ impl Document {
         let revert = row
             .file
             .can_revert()
-            .then(|| PreparedRevert::prepare(root, row.head.clone(), row.file.clone()).ok())
+            .then(|| PreparedRevert::prepare(&checkout, row.head.clone(), row.file.clone()).ok())
             .flatten()
-            .map(|target| Arc::from([target]));
-        let bytes = git::file_patch(root, &row.base, &row.head, &row.file, TEXT_LIMIT + 1)?;
+            .map(Arc::new);
+        let bytes = git::file_patch(&checkout, &row.base, &row.head, &row.file, TEXT_LIMIT + 1)?;
         let patch = if bytes.is_empty() {
             Preview::Notice(NO_DIFF)
         } else {
@@ -211,7 +214,7 @@ enum DocumentMode {
 struct LoadedDiff {
     patch: Preview,
     review: Option<ReviewRow>,
-    revert: Option<Arc<[PreparedRevert]>>,
+    revert: Option<Arc<PreparedRevert>>,
 }
 
 enum Formatted {

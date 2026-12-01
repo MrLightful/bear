@@ -16,6 +16,8 @@ pub(super) struct LaunchDraft {
     pub checkout: PathBuf,
     #[serde(default)]
     pub checkout_root: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repositories: Vec<PathBuf>,
     pub project_name: Option<String>,
     pub workspace_mode: WorkspaceMode,
     pub selected_branch: Option<git::Branch>,
@@ -239,7 +241,7 @@ impl Desktop {
         }
         let mut launch = self.launch_draft(cx);
         // Save the branch shown in the form even when it was chosen by default.
-        if !launch.checkout.as_os_str().is_empty() {
+        if launch.repositories.is_empty() && !launch.checkout.as_os_str().is_empty() {
             launch.checkout = std::path::absolute(&launch.checkout)?;
             launch.checkout_root = self
                 .launch_workspace
