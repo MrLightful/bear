@@ -179,7 +179,7 @@ impl Desktop {
                                     tab.mode == DocumentMode::Raw
                                         && tab.document.path() == Some(editor_path.as_ref())
                                 })
-                            && !view.show_settings
+                            && !view.showing_settings_or_skills()
                             && !window.has_active_dialog(cx)
                         {
                             draft.input.focus_handle(cx).focus(window);
