@@ -3,6 +3,7 @@ mod attachments;
 mod backlog;
 mod document_tabs;
 mod file_tree;
+pub(crate) mod follow_ups;
 mod launch_workspace;
 pub(crate) mod markdown_view;
 mod mcp_status;
@@ -2049,24 +2050,6 @@ impl Desktop {
                     .on_drop(cx.listener(Self::drop_attachments))
                     .mx_4()
                     .mb_2()
-                    .when_some(
-                        last_run.and_then(|run| run.prompt_suggestion.clone()),
-                        |row, hint| {
-                            row.child(control!(
-                                "Suggested reply",
-                                Button::new("suggestion").label(hint.clone()).on_click(
-                                    cx.listener(move |view, _, window, cx| {
-                                        if view.prompt.read(cx).value().is_empty() {
-                                            view.prompt.update(cx, |input, cx| {
-                                                input.set_value(hint.clone(), window, cx)
-                                            });
-                                            view.prompt.focus_handle(cx).focus(window);
-                                        }
-                                    })
-                                )
-                            ))
-                        },
-                    )
                     .child(message_input)
                     .children(self.attachment_list(attachments, cx))
                     .child(

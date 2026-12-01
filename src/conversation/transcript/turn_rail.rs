@@ -22,7 +22,15 @@ impl TurnPreview {
         let response = messages
             .iter()
             .filter(|item| item.message.role == Role::Assistant)
-            .find_map(|item| response_excerpt(&item.message.text))
+            .find_map(|item| {
+                let text = &item.message.text;
+                let text = if item.truncated {
+                    super::follow_ups::visible_stream(text)
+                } else {
+                    super::follow_ups::split(text).0
+                };
+                response_excerpt(text)
+            })
             .or_else(|| {
                 activity?.items.iter().find_map(|item| {
                     if item.kind == ActivityKind::Commentary {

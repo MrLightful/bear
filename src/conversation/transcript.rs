@@ -365,6 +365,44 @@ impl Desktop {
                     )
                 })
         };
+        let suggested_reply = thread
+            .latest_run
+            .as_ref()
+            .filter(|run| {
+                self.before.is_none()
+                    && thread.foreground_run.is_none()
+                    && run.status == RunStatus::Completed
+                    && !hidden_run(&run.id)
+            })
+            .and_then(|run| {
+                let reply = messages.iter().rev().find(|item| {
+                    let message = &item.message;
+                    message.run_id == run.id
+                        && message.role == Role::Assistant
+                        && message.origin.is_none()
+                })?;
+                let message = &reply.message;
+                let suggestions = if let Some(full) = self.full_messages.get(&message.id) {
+                    follow_ups::split(full).1
+                } else if reply.truncated {
+                    window
+                        .use_keyed_state(
+                            SharedString::from(format!("follow-ups-{}", message.id)),
+                            cx,
+                            |_, _| {
+                                self.runtime
+                                    .read_message_body(&thread.id, &message.id)
+                                    .map(|body| follow_ups::split(&body).1)
+                                    .unwrap_or_default()
+                            },
+                        )
+                        .read(cx)
+                        .clone()
+                } else {
+                    follow_ups::split(&message.text).1
+                };
+                (!suggestions.is_empty()).then_some((&message.id, suggestions))
+            });
         let mut run_error_shown = false;
         for messages in messages.chunk_by(|a, b| a.message.run_id == b.message.run_id) {
             let run = &messages[0].message.run_id;
@@ -376,7 +414,7 @@ impl Desktop {
             previews.push(TurnPreview::new(
                 messages,
                 activity,
-                streaming.then_some(thread.streaming_text.as_str()),
+                streaming.then(|| follow_ups::visible_stream(&thread.streaming_text)),
             ));
             let mut rows = column();
             for item in messages {
@@ -394,6 +432,14 @@ impl Desktop {
                 }
                 rows = rows
                     .child(self.message_row(thread, item, provider, content_width, window, cx))
+                    .when_some(
+                        suggested_reply
+                            .as_ref()
+                            .filter(|(id, _)| *id == &item.message.id),
+                        |rows, (_, suggestions)| {
+                            rows.child(self.follow_up_row(suggestions, response_width, window, cx))
+                        },
+                    )
                     .children(
                         errors
                             .clone()
@@ -571,6 +617,14 @@ impl Desktop {
                 .files
                 .as_ref()
                 .map_or(item.truncated, |files| files.truncated);
+        let assistant = message.role == Role::Assistant && message.origin.is_none();
+        let caption = if assistant && truncated {
+            follow_ups::visible_stream(caption)
+        } else if assistant {
+            follow_ups::split(caption).0
+        } else {
+            caption
+        };
         let id = &message.id;
         let bubble_width = (content_width * 0.88).min(px(620.));
         let message_padding = rems(1.);
@@ -675,7 +729,14 @@ impl Desktop {
                 Ok(copy.clone())
             };
             match result {
-                Ok(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                Ok(text) => {
+                    let text = if assistant && truncated {
+                        follow_ups::split(&text).0.to_owned()
+                    } else {
+                        text
+                    };
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
                 Err(error) => view.report(Err(error), cx),
             }
         }));
@@ -712,6 +773,51 @@ impl Desktop {
         }
     }
 
+    fn follow_up_row(
+        &self,
+        suggestions: &[follow_ups::PromptSuggestion],
+        width: Pixels,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let gap = rems(0.5).to_pixels(window.rem_size());
+        let padding = rems(0.75).to_pixels(window.rem_size());
+        let count = suggestions.len() as f32;
+        let label_width = ((width - gap * (count - 1.)) / count - padding).max(px(0.));
+        let has_draft = !self.prompt.read(cx).value().is_empty();
+        h_flex()
+            .w(width)
+            .gap(gap)
+            .children(suggestions.iter().enumerate().map(|(index, suggestion)| {
+                let label = SharedString::from(suggestion.label.trim().to_owned());
+                let prompt = suggestion.prompt.trim().to_owned();
+                control!(
+                    label.clone(),
+                    Button::new(("follow-up", index))
+                        .small()
+                        .compact()
+                        .tab_stop(true)
+                        .disabled(has_draft)
+                        .tooltip(label.clone())
+                        .child(
+                            div()
+                                .max_w(label_width)
+                                .text_size(crate::ui::control_text_size())
+                                .truncate()
+                                .child(label),
+                        )
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            if view.prompt.read(cx).value().is_empty() {
+                                view.prompt.update(cx, |input, cx| {
+                                    input.set_value(prompt.clone(), window, cx);
+                                });
+                                view.prompt.focus_handle(cx).focus(window);
+                            }
+                        }))
+                )
+            }))
+    }
+
     fn streaming(
         &self,
         thread: &ConversationDetail,
@@ -737,16 +843,17 @@ impl Desktop {
         } else {
             activity_row(IconName::LoaderCircle, status, None, cx)
         };
+        let text = follow_ups::visible_stream(&thread.streaming_text);
         Some(
             v_flex()
                 .gap_1()
                 .w(width)
-                .when(!thread.streaming_text.is_empty(), |row| {
+                .when(!text.is_empty(), |row| {
                     row.child(control!(
-                        format!("writing/{}", thread.streaming_text),
+                        format!("writing/{text}"),
                         prose(
                             format!("stream-{}", run.id),
-                            &thread.streaming_text,
+                            text,
                             self.response_context(thread, &run.id, cx),
                             window,
                             cx

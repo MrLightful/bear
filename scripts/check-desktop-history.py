@@ -311,15 +311,39 @@ def main():
         assert saved_pdf.read_bytes() == pdf_bytes
         assert saved_binary.read_bytes() == b"\x00\xff"
 
-        run_window(executable, checkout / "suggestion-state", [
+        suggestion_state = checkout / "suggestion-state"
+        run_window(executable, suggestion_state, [
             *launch_thread(checkout, "Follow-up"), *send_message("First question"),
-            {"click": "Suggested reply"}, {"click": "Send"}, {"see": "You/Explain the result."},
-            {"see": "Suggested reply"}, {"click": "Message"}, {"type": "My own question"},
-            {"click": "Suggested reply"}, {"key": "tab"}, {"resize": [640, 440]},
+            {"see": "writing/reply First question"}, {"absent": "Explain result"},
+            {"resize": [640, 440]}, {"see": "Codex/reply First question"},
+            {"see": "Explain result"}, {"see": "Review changes"}, {"see": "Run tests"},
+            {"same_line": ["Review changes", "Explain result"]}, {"right_of": ["Review changes", "Explain result"]},
+            {"same_line": ["Run tests", "Review changes"]}, {"right_of": ["Run tests", "Review changes"]},
+            {"above": ["Explain result", "Message"]},
+            {"click": "Explain result"}, {"click": "Send"}, {"see": "You/Explain the result and point out how to verify it."},
+            {"see": "Explain result"}, {"click": "Message"}, {"type": "My own question"},
+            {"click": "Explain result"}, {"key": "tab"},
             {"click": "Show changes"}, {"see": "Changes tab"}, {"see": "Resize changes"}, {"key": "cmd-l"},
             {"absent": "Changes tab"}, {"key": "cmd-right"},
             {"type": " about the tests"}, {"click": "Send"}, {"see": "You/My own question about the tests"},
+            *send_message("No follow-ups"), {"see": "Codex/reply No follow-ups"}, {"absent": "Explain result"},
         ], env)
+        with sqlite3.connect(suggestion_state / "huggler.sqlite3") as db:
+            answer, = db.execute(
+                "SELECT text FROM message WHERE role = 'assistant' AND text LIKE 'reply First question%'"
+            ).fetchone()
+            assert answer.startswith("reply First question\n\n<follow_ups>")
+            assert "Run the tests &amp; summarize failures." in answer
+        frames = [json.loads(line) for line in (checkout / "frames.ndjson").read_text().splitlines()]
+        assert all(frame.get("method") != "thread/sample" for frame in frames)
+        fixture = str(ROOT / "tests/fixtures/context-provider.py")
+        claude_env = dict(env, HUGGLER_CLAUDE_ACP=fixture, CLAUDE_CODE_EXECUTABLE=fixture)
+        run_window(executable, checkout / "claude-suggestion-state", [
+            *launch_thread(checkout, "Claude follow-up", provider="Claude Agent"),
+            *send_message("First Claude question"),
+            {"click": "Explain result"}, {"click": "Send"},
+            {"see": "You/Explain the Claude result in detail."},
+        ], claude_env)
     print("Native turn navigation, history paging, full message and suggested replies passed")
 
 
