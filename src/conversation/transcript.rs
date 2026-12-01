@@ -784,7 +784,7 @@ impl Desktop {
         let padding = rems(0.75).to_pixels(window.rem_size());
         let count = suggestions.len() as f32;
         let label_width = ((width - gap * (count - 1.)) / count - padding).max(px(0.));
-        let has_draft = !self.prompt.read(cx).value().is_empty();
+        let can_send = self.can_send_suggested_reply(cx);
         h_flex()
             .w(width)
             .gap(gap)
@@ -797,7 +797,7 @@ impl Desktop {
                         .small()
                         .compact()
                         .tab_stop(true)
-                        .disabled(has_draft)
+                        .disabled(!can_send)
                         .tooltip(label.clone())
                         .child(
                             div()
@@ -807,15 +807,26 @@ impl Desktop {
                                 .child(label),
                         )
                         .on_click(cx.listener(move |view, _, window, cx| {
-                            if view.prompt.read(cx).value().is_empty() {
+                            if view.can_send_suggested_reply(cx) {
                                 view.prompt.update(cx, |input, cx| {
                                     input.set_value(prompt.clone(), window, cx);
                                 });
                                 view.prompt.focus_handle(cx).focus(window);
+                                let result = view.send(window, cx);
+                                view.report(result, cx);
                             }
                         }))
                 )
             }))
+    }
+
+    fn can_send_suggested_reply(&self, cx: &App) -> bool {
+        self.current.as_ref().is_some_and(|thread| {
+            let attachments = &self.workspaces[&thread.id].attachments;
+            self.prompt.read(cx).value().is_empty()
+                && !attachments.loading
+                && attachments.is_empty("")
+        })
     }
 
     fn streaming(
