@@ -72,6 +72,8 @@ pub struct Preferences {
     pub(crate) follow_up: FollowUp,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     ask_for_agent_approval: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    generate_conversation_titles: Option<bool>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) agent_notifications: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -112,6 +114,7 @@ impl Default for Preferences {
             send_shortcut: SendShortcut::default(),
             follow_up: FollowUp::default(),
             ask_for_agent_approval: false,
+            generate_conversation_titles: None,
             agent_notifications: false,
             keep_awake: false,
             codex_executable: None,
@@ -134,6 +137,11 @@ impl Default for Preferences {
 }
 
 impl Preferences {
+    pub(crate) fn generates_conversation_titles(&self) -> bool {
+        self.generate_conversation_titles
+            .unwrap_or_else(|| std::env::var("BEAR_GENERATE_TITLES").as_deref() == Ok("1"))
+    }
+
     pub(crate) fn configure_providers(
         &mut self,
         options: &mut HugglerOptions,

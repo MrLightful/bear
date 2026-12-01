@@ -12,6 +12,8 @@ use std::{
 #[derive(Serialize, Deserialize)]
 pub(super) struct LaunchDraft {
     pub name: String,
+    #[serde(default)]
+    pub derive_title: bool,
     pub message: String,
     pub checkout: PathBuf,
     #[serde(default)]
@@ -398,6 +400,7 @@ impl Desktop {
             !message.trim().is_empty() || !attachments.is_empty(&message),
             "Add a message or keep an attachment"
         );
+        launch.derive_title = name.is_empty() || (launch.derive_title && name == launch.name);
         launch.name = if name.is_empty() {
             attachments.title(&message)
         } else {

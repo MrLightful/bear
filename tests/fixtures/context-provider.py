@@ -31,7 +31,8 @@ def config_revision(config):
 def completed():
     text = "reply " + prompt[-30:]
     if prompt in ("First question", "Explain the result and point out how to verify it."):
-        assert "very likely" in developer_instructions and "omit the entire block" in developer_instructions
+        assert "Ground each suggestion in the current task" in developer_instructions
+        assert "Omit the block when no action fits." in developer_instructions
         deltas = [
             text + "\n\n<follow_",
             "ups>\n<follow_up><label>Explain result</label>"
@@ -222,7 +223,7 @@ for line in sys.stdin:
                 emit(method="session/update", params={"sessionId": session, "update": call})
         reply = "portable reply"
         if prompt == "First Claude question":
-            assert "omit the entire block" in developer_instructions
+            assert "Omit the block when no action fits." in developer_instructions
             reply += ("\n\n<follow_ups>\n<follow_up><label>Explain result</label>"
                       "<prompt>Explain the Claude result in detail.</prompt></follow_up>\n</follow_ups>")
         emit(method="session/update", params={"sessionId": session, "update": {"sessionUpdate": "agent_message_chunk",
@@ -261,6 +262,13 @@ for line in sys.stdin:
                     "threadId": session, "turnId": target, "itemId": item, "delta": delta})
     emit(id=frame["id"], result=result)
     if method == "turn/start":
+        if (params.get("outputSchema") or {}).get("required") == ["title"]:
+            assert ephemeral
+            assert json.loads(prompt)["conversation"] == "Please investigate why the upload stalls."
+            emit(method="item/completed", params={"threadId": session, "turnId": turn,
+                 "item": {"type": "agentMessage", "text": json.dumps({"title": "Upload stall investigation"})}})
+            emit(method="turn/completed", params={"threadId": session, "turn": {"id": turn, "status": "completed"}})
+            continue
         if prompt == "callbacks":
             emit(id="approve", method="item/commandExecution/requestApproval", params={
                 "threadId": session, "turnId": turn, "command": "make check",
