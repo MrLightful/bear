@@ -13,6 +13,7 @@ mod projects;
 mod queue;
 mod side_chat;
 mod sidebar;
+mod skills;
 mod stash;
 mod suggestions;
 mod svg_preview;
@@ -150,6 +151,8 @@ impl WorkspaceTab {
 pub struct Desktop {
     settings: Entity<Settings>,
     show_settings: bool,
+    show_skills: bool,
+    skills: Option<Entity<skills::Skills>>,
     backlog: Backlog,
     #[cfg(unix)]
     remote_project: Option<Entity<crate::machines::RemoteProject>>,
@@ -305,6 +308,8 @@ impl Desktop {
         let mut view = Self {
             settings,
             show_settings: false,
+            show_skills: false,
+            skills: None,
             backlog: Backlog::default(),
             #[cfg(unix)]
             remote_project: None,
@@ -618,6 +623,7 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         self.show_settings = false;
+        self.show_skills = false;
         self.backlog.open = false;
         self.error = None;
         let key = (machine.environment.clone(), machine.project.clone());
@@ -637,8 +643,12 @@ impl Desktop {
         cx.notify();
     }
 
+    fn showing_settings_or_skills(&self) -> bool {
+        self.show_settings || self.show_skills
+    }
+
     fn local_workspace_visible(&self) -> bool {
-        !self.show_settings && !self.backlog.open && !self.remote_open()
+        !self.showing_settings_or_skills() && !self.backlog.open && !self.remote_open()
     }
 
     fn remote_open(&self) -> bool {
@@ -658,6 +668,7 @@ impl Desktop {
         self.project_picker = None;
         self.checkout_browse = None;
         self.ensure_workspace(&id, window, cx)?;
+        self.show_skills = false;
         self.backlog.open = false;
         #[cfg(unix)]
         {
@@ -962,18 +973,23 @@ impl Desktop {
         true
     }
 
-    fn open_settings(
-        &mut self,
-        target: SettingsTarget<'_>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn dismiss_workspace_popovers(&mut self) {
         self.suggestions = Default::default();
         self.model_picker = None;
         self.mcp_status = None;
         self.project_picker = None;
         self.checkout_browse = None;
         self.launch_workspace.close_picker();
+    }
+
+    fn open_settings(
+        &mut self,
+        target: SettingsTarget<'_>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dismiss_workspace_popovers();
+        self.show_skills = false;
         self.show_settings = true;
         self.settings
             .update(cx, |settings, cx| settings.opened(target, window, cx));
@@ -984,6 +1000,12 @@ impl Desktop {
     fn focus_workspace(&self, window: &mut Window, cx: &App) {
         if self.show_settings {
             self.settings.read(cx).focus.focus(window);
+            return;
+        }
+        if self.show_skills {
+            if let Some(skills) = &self.skills {
+                skills.read(cx).focus(window, cx);
+            }
             return;
         }
         if self.backlog.open || self.remote_open() {
@@ -1010,7 +1032,7 @@ impl Desktop {
     }
 
     pub(super) fn focus_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.show_settings || self.backlog.open || self.launching.is_some() {
+        if self.showing_settings_or_skills() || self.backlog.open || self.launching.is_some() {
             return;
         }
         #[cfg(unix)]
@@ -1039,14 +1061,10 @@ impl Desktop {
         if !self.leave_settings(cx) {
             return;
         }
+        self.show_skills = false;
         self.backlog.open = false;
         self.error = None;
-        self.suggestions = Default::default();
-        self.model_picker = None;
-        self.mcp_status = None;
-        self.project_picker = None;
-        self.checkout_browse = None;
-        self.launch_workspace.close_picker();
+        self.dismiss_workspace_popovers();
         self.launch_setup = setup;
         #[cfg(unix)]
         {
@@ -1362,7 +1380,7 @@ impl Desktop {
                                     .update(cx, |input, cx| input.set_value(message, w, cx));
                             }
                             if still_open
-                                && !v.show_settings
+                                && !v.showing_settings_or_skills()
                                 && (v.backlog.open == saved_draft.is_some())
                                 && (saved_draft.is_none() || sent.is_ok())
                             {
@@ -2308,11 +2326,14 @@ impl Render for Desktop {
                     }),
                 |layout| layout.key_context(DOCUMENT_CONTEXT),
             )
-            .when(!remote && !self.backlog.open, |layout| {
-                layout
-                    .on_action(cx.listener(Self::close_active_document))
-                    .on_action(cx.listener(Self::save_active_document))
-            })
+            .when(
+                !remote && !self.backlog.open && !self.show_skills,
+                |layout| {
+                    layout
+                        .on_action(cx.listener(Self::close_active_document))
+                        .on_action(cx.listener(Self::save_active_document))
+                },
+            )
             .on_action(cx.listener(|v, _: &crate::OpenSettings, w, cx| {
                 v.open_settings(SettingsTarget::Overview, w, cx)
             }))
@@ -2392,6 +2413,21 @@ impl Render for Desktop {
                                                 }))
                                         ))
                                         .child(control!(
+                                            "Skills",
+                                            Button::new("skills")
+                                                .small()
+                                                .compact()
+                                                .w_full()
+                                                .justify_start()
+                                                .ghost()
+                                                .icon(IconName::BookOpen)
+                                                .label("Skills")
+                                                .selected(self.show_skills)
+                                                .on_click(cx.listener(|view, _, w, cx| {
+                                                    view.open_skills(w, cx)
+                                                }))
+                                        ))
+                                        .child(control!(
                                             "Backlog",
                                             Button::new("backlog")
                                                 .small()
@@ -2401,7 +2437,10 @@ impl Render for Desktop {
                                                 .ghost()
                                                 .icon(IconName::GalleryVerticalEnd)
                                                 .label("Backlog")
-                                                .selected(self.backlog.open && !self.show_settings)
+                                                .selected(
+                                                    self.backlog.open
+                                                        && !self.showing_settings_or_skills()
+                                                )
                                                 .on_click(cx.listener(|view, _, w, cx| {
                                                     view.open_backlog(w, cx)
                                                 }))
@@ -2467,19 +2506,24 @@ impl Render for Desktop {
                         pane.child(self.workspace_header(navigation_open, right_open, cx))
                             .child(self.document_tab_strip(window, cx))
                     })
-                    .when(remote && !self.show_settings && !navigation_open, |pane| {
-                        pane.child(
-                            div()
-                                .px_4()
-                                .py_1()
-                                .child(self.navigation_toggle(navigation_open, cx)),
-                        )
-                    })
+                    .when(
+                        remote && !self.showing_settings_or_skills() && !navigation_open,
+                        |pane| {
+                            pane.child(
+                                div()
+                                    .px_4()
+                                    .py_1()
+                                    .child(self.navigation_toggle(navigation_open, cx)),
+                            )
+                        },
+                    )
                     .child(if self.show_settings {
                         let toggle = self.navigation_toggle(navigation_open, cx);
                         self.settings
                             .update(cx, |settings, cx| settings.panel(toggle, window, cx))
                             .into_any_element()
+                    } else if self.show_skills {
+                        self.skills_page(navigation_open, cx).into_any_element()
                     } else if self.backlog.open {
                         self.backlog_page(navigation_open, conversation_width, cx)
                             .into_any_element()
