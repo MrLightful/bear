@@ -7,6 +7,7 @@ use std::time::Duration;
 use url::Url;
 
 const CATALOG: &str = "https://skills.sh";
+const PREFETCH_ROWS: usize = 5;
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
 async fn fetch_catalog_response(url: Url) -> anyhow::Result<Vec<u8>> {
@@ -255,12 +256,30 @@ impl Skills {
         cx.notify();
     }
 
-    fn catalog_footer(
-        &self,
-        status: Option<&'static str>,
-        more: Option<usize>,
-        cx: &Context<Self>,
-    ) -> Div {
+    fn prefetch_next_page(&self, window: &Window, cx: &mut Context<Self>) {
+        let Some(page) = self.next_page else {
+            return;
+        };
+        if self.pending.is_some() || self.failed.is_some() {
+            return;
+        }
+
+        let ranking = self.ranking;
+        // Start the request after layout and recheck in case another pass queued it.
+        cx.defer_in(window, move |view, _, cx| {
+            if view.ranking == ranking
+                && view.query.is_empty()
+                && view.detail.is_none()
+                && view.next_page == Some(page)
+                && view.pending.is_none()
+                && view.failed.is_none()
+            {
+                view.load(Request::Browse(ranking, page), cx);
+            }
+        });
+    }
+
+    fn catalog_footer(&self, status: Option<&'static str>, cx: &Context<Self>) -> Div {
         h_flex()
             .gap_2()
             .when_some(status, |row, message| {
@@ -274,17 +293,6 @@ impl Skills {
                         .label("Retry")
                         .on_click(cx.listener(move |view, _, _, cx| {
                             view.load(request.clone(), cx);
-                        }))
-                ))
-            })
-            .when_some(more, |row, page| {
-                row.child(control!(
-                    "Load more",
-                    Button::new("more-skills")
-                        .small()
-                        .label("Load more")
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.load(Request::Browse(view.ranking, page), cx);
                         }))
                 ))
             })
@@ -313,19 +321,18 @@ impl Render for Skills {
             None
         };
 
-        let more = self
-            .next_page
-            .filter(|_| self.pending.is_none() && self.failed.is_none());
-        let has_footer = status.is_some() || more.is_some();
         let list = uniform_list(
             "skills-results",
-            self.rows.len() + usize::from(has_footer),
-            cx.processor(move |view, range: std::ops::Range<usize>, _, cx| {
+            self.rows.len() + usize::from(status.is_some()),
+            cx.processor(move |view, range: std::ops::Range<usize>, window, cx| {
+                if !range.is_empty() && range.end.saturating_add(PREFETCH_ROWS) >= view.rows.len() {
+                    view.prefetch_next_page(window, cx);
+                }
                 range
                     .map(|index| {
                         let row = match view.rows.get(index) {
                             Some(skill) => skill.row(index, cx),
-                            None => view.catalog_footer(status, more, cx),
+                            None => view.catalog_footer(status, cx),
                         };
                         h_flex().w_full().h(rems(3.5)).justify_center().child(
                             v_flex()
