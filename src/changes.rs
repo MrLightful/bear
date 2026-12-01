@@ -6,7 +6,7 @@ use crate::{
     ui::{hint, keyboard_scroll_viewport, label},
 };
 use anyhow::Context as _;
-pub(crate) use approvals::ReviewRow;
+pub(crate) use approvals::{ReviewRepository, ReviewRow};
 use approvals::{Approval, Approvals};
 use gpui::{prelude::*, *};
 use gpui_component::{
@@ -26,6 +26,7 @@ use std::{
 
 pub struct Changes {
     root: PathBuf,
+    repositories: Vec<ReviewRepository>,
     approvals_file: PathBuf,
     thread: String,
     approvals: Approvals,
@@ -53,6 +54,8 @@ pub(crate) struct RevertFinished {
     pub paths: Vec<PathBuf>,
     pub failure: Option<(PathBuf, String)>,
 }
+
+type RevertTargets = Arc<[(ReviewRepository, Arc<PreparedRevert>)]>;
 
 struct FilterMenu {
     view: Entity<PopupMenu>,
@@ -101,6 +104,7 @@ impl Filter {
 impl Changes {
     pub fn new(
         root: PathBuf,
+        mut repositories: Vec<ReviewRepository>,
         approvals_file: PathBuf,
         thread: String,
         cx: &mut Context<Self>,
@@ -112,8 +116,12 @@ impl Changes {
                 Some(format!("Could not read file approvals. {error:#}")),
             ),
         };
+        if repositories.is_empty() {
+            repositories.push(ReviewRepository::default());
+        }
         Self {
             root,
+            repositories,
             approvals_file,
             thread,
             approvals,
@@ -141,8 +149,19 @@ impl Changes {
         let root = self.root.clone();
         let filter = self.requested_filter;
         let approvals = self.approvals.clone();
+        let repositories = self.repositories.clone();
         let job = cx.background_spawn(async move {
-            approvals::visible_rows(&root, filter.scope(), &approvals)
+            let mut rows = Vec::new();
+            for repository in repositories {
+                rows.extend(approvals::visible_rows(
+                    &repository.checkout(&root)?,
+                    &repository,
+                    filter.scope(),
+                    &approvals,
+                )?);
+            }
+            rows.sort_by(|a, b| a.workspace_path.cmp(&b.workspace_path));
+            Ok(rows)
         });
         self.refresh_task = Some(cx.spawn(async move |view, cx| {
             let snapshot = job.await;
@@ -359,18 +378,19 @@ impl Changes {
     pub(crate) fn confirm_document_revert(
         &self,
         row: ReviewRow,
-        prepared: Arc<[PreparedRevert]>,
+        prepared: Arc<PreparedRevert>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.show_revert_dialog(vec![row], false, Some(prepared), window, cx);
+        let targets = Arc::from([(row.repository.clone(), prepared)]);
+        self.show_revert_dialog(vec![row], false, Some(targets), window, cx);
     }
 
     fn show_revert_dialog(
         &self,
         rows: Vec<ReviewRow>,
         bulk: bool,
-        targets: Option<Arc<[PreparedRevert]>>,
+        targets: Option<RevertTargets>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -394,7 +414,7 @@ impl Changes {
             };
             (
                 "Revert file?".to_owned(),
-                first.file.path.display().to_string(),
+                first.workspace_path.display().to_string(),
                 detail,
                 "Revert file",
             )
@@ -412,10 +432,11 @@ impl Changes {
             let job = cx.background_spawn(async move {
                 rows.into_iter()
                     .map(|row| {
-                        let path = row.file.path.display().to_string();
-                        PreparedRevert::prepare(&root, row.head, row.file).map_err(|error| {
-                            format!("Could not prepare to revert {path}. {error:#}")
-                        })
+                        let path = row.workspace_path.display();
+                        row.repository.checkout(&root)
+                            .and_then(|checkout| PreparedRevert::prepare(&checkout, row.head, row.file))
+                            .map(|target| (row.repository, Arc::new(target)))
+                            .map_err(|error| format!("Could not prepare to revert {path}. {error:#}"))
                     })
                     .collect::<Result<Arc<[_]>, _>>()
             });
@@ -492,7 +513,12 @@ impl Changes {
         });
     }
 
-    fn revert(&mut self, targets: Arc<[PreparedRevert]>, bulk: bool, cx: &mut Context<Self>) {
+    fn revert(
+        &mut self,
+        targets: RevertTargets,
+        bulk: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.mutation.is_some() {
             return;
         }
@@ -500,10 +526,12 @@ impl Changes {
         let root = self.root.clone();
         let job = cx.background_spawn(async move {
             let mut paths = Vec::with_capacity(targets.len());
-            for target in targets.iter() {
-                if let Err(error) = git::revert_file(&root, target) {
-                    let failure =
-                        format!("Could not revert {}. {error:#}", target.path().display());
+            for (repository, target) in targets.iter() {
+                let path = approvals::workspace_path(&repository.folder, target.path());
+                let result = repository.checkout(&root)
+                    .and_then(|checkout| git::revert_file(&checkout, target));
+                if let Err(error) = result {
+                    let failure = format!("Could not revert {}. {error:#}", path.display());
                     let message = if bulk {
                         format!(
                             "Reverted {} of {} files. {failure}",
@@ -515,10 +543,10 @@ impl Changes {
                     };
                     return RevertFinished {
                         paths,
-                        failure: Some((target.path().to_path_buf(), message)),
+                        failure: Some((path, message)),
                     };
                 }
-                paths.push(target.path().to_path_buf());
+                paths.push(path);
             }
             RevertFinished {
                 paths,
@@ -566,7 +594,7 @@ impl Changes {
         self.approvals = approvals;
         // Keep the other rows visible while the next scan reconciles checkout edits.
         if let Some(Ok(rows)) = &mut self.snapshot {
-            rows.retain(|row| !updates.contains_key(&approvals::path_key(&row.file.path)));
+            rows.retain(|row| !updates.contains_key(&approvals::path_key(&row.workspace_path)));
         }
         Ok(())
     }
@@ -578,7 +606,7 @@ impl Changes {
         let Some(scope) = filter.scope() else {
             let updates = rows
                 .iter()
-                .map(|row| (approvals::path_key(&row.file.path), None))
+                .map(|row| (approvals::path_key(&row.workspace_path), None))
                 .collect();
             let error = self
                 .save_approvals(updates)
@@ -592,8 +620,10 @@ impl Changes {
         let job = cx.background_spawn(async move {
             rows.into_iter()
                 .map(|row| {
-                    let path = &row.file.path;
-                    let fingerprint = git::diff_fingerprint(&root, &row.base, &row.head, &row.file)
+                    let path = &row.workspace_path;
+                    let fingerprint = git::diff_fingerprint(
+                        &row.repository.checkout(&root)?, &row.base, &row.head, &row.file,
+                    )
                         .with_context(|| {
                             format!("Could not read the diff for {}", path.display())
                         })?;
@@ -664,14 +694,14 @@ impl Changes {
 
     fn file_row(&self, row: &ReviewRow, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let file = &row.file;
-        let path = file.path.to_string_lossy().into_owned();
+        let path = row.workspace_path.to_string_lossy().into_owned();
         let (directory, filename) = path
             .rsplit_once('/')
             .map_or((String::new(), path.clone()), |(directory, filename)| {
                 (format!("{directory}/"), filename.to_owned())
             });
         let row_state = window.use_keyed_state(
-            SharedString::from(approvals::path_key(&file.path)),
+            SharedString::from(approvals::path_key(&row.workspace_path)),
             cx,
             |_, cx| (cx.focus_handle(), cx.focus_handle()),
         );
@@ -752,7 +782,7 @@ impl Changes {
                                 )
                                 .child(status_icon(file.change, cx).flex_none()),
                         )
-                        .child(self.file_open_menu(&file.path, row_state.entity_id(), cx))
+                        .child(self.file_open_menu(&row.workspace_path, row_state.entity_id(), cx))
                 )
                 .when(has_actions, |container| {
                     container.child(

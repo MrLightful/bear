@@ -153,15 +153,22 @@ def check_projects(executable, root, env):
     api, docs, desktop = (root / name for name in ("api", "docs", "desktop"))
     for checkout in (first, second, local, api, docs, desktop):
         subprocess.run(["git", "init", "-qb", "main", checkout], check=True)
+    for checkout in (first, api, desktop):
+        (checkout / "tracked.txt").write_text(checkout.name)
+        subprocess.run(["git", "-C", checkout, "add", "tracked.txt"], check=True)
+        subprocess.run([
+            "git", "-C", checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.org",
+            "commit", "-qm", "Initial checkout",
+        ], check=True)
     nested = first / "nested"
     nested.mkdir()
     env = dict(env, HUGGLER_CODEX=str(ROOT / "tests/fixtures/context-provider.py"))
     run_window(executable, state, [
         {"above": ["Choose project", "First message"]},
         {"click": "Choose project"}, {"next_file_selection": [str(nested), str(api), str(first)]}, {"click": "Add project"},
-        {"see": "Choose workspace"}, {"click": "Choose project"}, {"see": "project/atlas / api"},
+        {"see": "New worktree for each repository"}, {"click": "Choose project"}, {"see": "project/atlas"},
         {"next_file_selection": [str(desktop), str(api)]}, {"click": "Add project"},
-        {"see": "Choose workspace"}, {"click": "Choose project"}, {"see": "project/atlas / desktop"},
+        {"see": "New worktree for each repository"}, {"click": "Choose project"}, {"see": "project/atlas"},
         {"next_file_selection": [str(second)]}, {"click": "Add project"},
         {"click": "Choose project"}, {"see": "project/beacon "}, {"key": "escape"},
         {"click": "Settings"}, {"click": "Projects"}, {"click": "Rename project/atlas"},
@@ -183,13 +190,20 @@ def check_projects(executable, root, env):
     assert docs.is_dir()
 
     run_window(executable, state, [
-        {"resize": [640, 440]}, {"click": "Choose project"}, {"see": "project/Atlas App / api"},
-        {"type": "BEACON"}, {"absent": "project/Atlas App / api"}, {"see": "project/beacon "}, {"key": "enter"},
+        {"resize": [640, 440]}, {"click": "Choose project"}, {"see": "project/Atlas App"},
+        {"type": "BEACON"}, {"absent": "project/Atlas App"}, {"see": "project/beacon "}, {"key": "enter"},
         {"absent": "project/beacon "}, {"click": "First message"}, {"type": "Reuse Beacon"},
         {"click": "Send first message"}, {"see": "Codex/reply Reuse Beacon"},
-        {"key": "cmd-shift-n"}, {"click": "Choose project"}, {"click": "project/Atlas App / api"},
-        {"click": "Conversation name"}, {"type": "Reuse Atlas"}, {"click": "Open conversation"},
-        {"see": "Ready/Reuse Atlas/New conversation"},
+        {"key": "cmd-shift-n"}, {"click": "Choose project"}, {"type": "desktop"},
+        {"click": "project/Atlas App"}, {"see": "New worktree for each repository"},
+        {"click": "Conversation name"}, {"type": "Reuse Atlas"},
+        {"click": "Back to message"}, {"click": "First message"}, {"type": "Inspect @api/tracked"},
+        {"see": "suggestion/tracked.txt"}, {"key": "enter"}, {"click": "Send first message"},
+        {"contains": "Codex/reply"},
+        {"key": "cmd-shift-n"}, {"next_file_selection": [str(first)]}, {"click": "Browse"},
+        {"see": "Choose workspace"}, {"click": "Choose workspace"}, {"click": "Current checkout"},
+        {"click": "Conversation name"}, {"type": "Atlas checkout only"},
+        {"click": "Open conversation"}, {"see": "Ready/Atlas checkout only/New conversation"},
         {"click": "Settings"}, {"click": "Projects"}, {"click": "Remove project/Atlas App"},
         {"absent": "Rename project/Atlas App"}, {"click": "Back to Settings"}, {"click": "Back to workspace"},
         {"key": "cmd-shift-n"}, {"next_file_selection": [str(local)]}, {"click": "Browse"},
@@ -198,7 +212,40 @@ def check_projects(executable, root, env):
     ], env)
     with sqlite3.connect(state / "huggler.sqlite3") as db:
         roots = dict(db.execute("SELECT thread.name, project.root FROM thread JOIN project ON thread.project = project.id"))
-        assert roots == {"Reuse Beacon": str(second), "Reuse Atlas": str(api), "One-time checkout": str(local)}
+        workspace = Path(roots.pop("Reuse Atlas"))
+        assert roots == {
+            "Reuse Beacon": str(second), "Atlas checkout only": str(first), "One-time checkout": str(local),
+        }
+    for source in (first, api, desktop):
+        checkout = workspace / source.name
+        assert (checkout / "tracked.txt").read_text() == source.name
+        listing = subprocess.check_output(["git", "-C", source, "worktree", "list", "--porcelain"], text=True)
+        assert f"worktree {checkout}" in listing.splitlines()
+    frames = [json.loads(line) for line in (workspace / "frames.ndjson").read_text().splitlines()]
+    assert any(frame.get("method") == "thread/start" and frame["params"]["cwd"] == str(workspace) for frame in frames)
+    assert any(
+        frame.get("method") == "turn/start" and "[tracked.txt](api/tracked.txt)" in json.dumps(frame["params"])
+        for frame in frames
+    )
+    (workspace / "atlas/tracked.txt").write_text("atlas edited\n")
+    (workspace / "api/tracked.txt").write_text("api edited\n")
+    (workspace / "desktop/committed.txt").write_text("desktop committed\n")
+    subprocess.run(["git", "-C", workspace / "desktop", "add", "committed.txt"], check=True)
+    subprocess.run([
+        "git", "-C", workspace / "desktop", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.org",
+        "commit", "-qm", "Commit in detached worktree",
+    ], check=True)
+    run_window(executable, state, [
+        {"resize": [1120, 740]}, {"click": "thread/Reuse Atlas"},
+        {"see": "Changed/atlas/tracked.txt"}, {"see": "Changed/api/tracked.txt"},
+        {"see": "Changed/desktop/committed.txt"},
+        {"click": "Changed/api/tracked.txt"}, {"see": "Diff line/+api edited"},
+        {"click": "Chat tab"}, {"hover": "Changed/api/tracked.txt"}, {"click": "Revert/api/tracked.txt"},
+        {"click": "Confirm file revert"}, {"absent": "Changed/api/tracked.txt"},
+        {"see": "Changed/atlas/tracked.txt"},
+    ], env)
+    assert (workspace / "api/tracked.txt").read_text() == "api"
+    assert (workspace / "atlas/tracked.txt").read_text() == "atlas edited\n"
     assert first.is_dir()
     assert json.loads((state / "preferences.json").read_text())["projects"] == [
         {"name": "beacon ", "root": str(second)},
