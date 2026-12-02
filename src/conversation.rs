@@ -1,4 +1,5 @@
 mod agent_activity;
+mod archive;
 mod attachments;
 mod backlog;
 mod document_tabs;
@@ -164,6 +165,8 @@ pub struct Desktop {
     settings: Entity<Settings>,
     show_settings: bool,
     show_skills: bool,
+    show_archive: bool,
+    archive: archive::Archive,
     skills: Option<Entity<skills::Skills>>,
     backlog: Backlog,
     #[cfg(unix)]
@@ -329,6 +332,8 @@ impl Desktop {
             settings,
             show_settings: false,
             show_skills: false,
+            show_archive: false,
+            archive: archive::Archive::default(),
             skills: None,
             backlog: Backlog::default(),
             #[cfg(unix)]
@@ -476,6 +481,7 @@ impl Desktop {
                                     }
                                 }
                                 view.threads = list.threads;
+                                view.load_archive_metadata(cx);
                                 view.load_sidebar_checkouts(cx);
                                 cx.notify();
                             }
@@ -531,6 +537,7 @@ impl Desktop {
         &mut self,
         thread: ThreadId,
         action: Action,
+        pr: Option<archive::PullRequestLink>,
         cx: &mut Context<Self>,
     ) {
         let automatic = matches!(
@@ -550,25 +557,78 @@ impl Desktop {
             }
             return;
         }
+        let archiving = matches!(&action, Action::ArchiveConversation { .. });
+        if !self.archive.pending.insert(thread.clone()) {
+            return;
+        }
+        if self.show_archive && !automatic {
+            self.archive.error = None;
+        }
+        let state = self
+            .selection_file
+            .parent()
+            .expect("state directory")
+            .to_owned();
         let runtime = self.runtime.clone();
-        let task = self.executor.spawn_blocking(move || {
-            runtime
-                .dispatch(Command {
-                    id: CommandId(Uuid::new_v4().to_string()),
-                    thread_id: thread,
-                    action,
+        let executor = self.executor.clone();
+        let pr = pr.or_else(|| {
+            if self
+                .current
+                .as_ref()
+                .is_some_and(|current| current.id == thread)
+                && let Some(crate::github::Status::Found { pr, .. }) = &self.pull_request
+            {
+                Some(archive::PullRequestLink::from(pr.as_ref()))
+            } else {
+                None
+            }
+        });
+        let target = thread.clone();
+        let task = self.executor.spawn(async move {
+            let metadata = if archiving {
+                archive::Metadata::capture(&state, &runtime, &target, pr, &executor).await
+            } else {
+                None
+            };
+            executor
+                .spawn_blocking(move || {
+                    runtime.dispatch(Command {
+                        id: CommandId(Uuid::new_v4().to_string()),
+                        thread_id: target.clone(),
+                        action,
+                    })?;
+                    if let Some(metadata) = &metadata
+                        && let Err(error) = metadata.save(&state, &target)
+                    {
+                        eprintln!("Could not save archive metadata: {error:#}");
+                    }
+                    Ok::<_, huggler::Error>(metadata)
                 })
-                .map(|_| ())
+                .await
+                .map_err(|error| huggler::Error::Worker(error.to_string()))?
         });
         cx.spawn(async move |view, cx| {
             let result = task
                 .await
                 .unwrap_or_else(|error| Err(huggler::Error::Worker(error.to_string())));
             let _ = view.update(cx, |view, cx| {
+                view.archive.pending.remove(&thread);
+                if let Ok(Some(metadata)) = &result {
+                    view.archive.metadata.insert(thread, Some(metadata.clone()));
+                }
+                let result = result.map(|_| ());
                 if let Some(current) = &view.current {
                     view.checkout_unavailable = view.checkout_unavailable_for(&current.id);
                 }
                 if !automatic || !matches!(result, Err(huggler::Error::Busy)) {
+                    if view.show_archive
+                        && !automatic
+                        && let Err(error) = &result
+                    {
+                        let action = if archiving { "archive" } else { "reopen" };
+                        view.archive.error =
+                            Some(format!("Could not {action} conversation. {error}"));
+                    }
                     view.report(result, cx);
                 }
             });
@@ -649,6 +709,7 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         self.show_settings = false;
+        self.show_archive = false;
         self.show_skills = false;
         self.backlog.open = false;
         self.error = None;
@@ -674,7 +735,10 @@ impl Desktop {
     }
 
     fn local_workspace_visible(&self) -> bool {
-        !self.showing_settings_or_skills() && !self.backlog.open && !self.remote_open()
+        !self.showing_settings_or_skills()
+            && !self.show_archive
+            && !self.backlog.open
+            && !self.remote_open()
     }
 
     fn remote_open(&self) -> bool {
@@ -694,6 +758,7 @@ impl Desktop {
         self.project_picker = None;
         self.checkout_browse = None;
         self.ensure_workspace(&id, window, cx)?;
+        self.show_archive = false;
         self.show_skills = false;
         self.backlog.open = false;
         #[cfg(unix)]
@@ -1026,6 +1091,7 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         self.dismiss_workspace_popovers();
+        self.show_archive = false;
         self.show_skills = false;
         self.show_settings = true;
         self.settings
@@ -1045,7 +1111,7 @@ impl Desktop {
             }
             return;
         }
-        if self.backlog.open || self.remote_open() {
+        if self.show_archive || self.backlog.open || self.remote_open() {
             self.focus.focus(window);
             return;
         }
@@ -1069,7 +1135,11 @@ impl Desktop {
     }
 
     pub(super) fn focus_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.showing_settings_or_skills() || self.backlog.open || self.launching.is_some() {
+        if self.showing_settings_or_skills()
+            || self.show_archive
+            || self.backlog.open
+            || self.launching.is_some()
+        {
             return;
         }
         #[cfg(unix)]
@@ -1098,6 +1168,7 @@ impl Desktop {
         if !self.leave_settings(cx) {
             return;
         }
+        self.show_archive = false;
         self.show_skills = false;
         self.backlog.open = false;
         self.error = None;
@@ -1468,6 +1539,7 @@ impl Desktop {
                             }
                             if still_open
                                 && !v.showing_settings_or_skills()
+                                && !v.show_archive
                                 && (v.backlog.open == saved_draft.is_some())
                                 && (saved_draft.is_none() || sent.is_ok())
                             {
@@ -2432,7 +2504,7 @@ impl Render for Desktop {
                 |layout| layout.key_context(DOCUMENT_CONTEXT),
             )
             .when(
-                !remote && !self.backlog.open && !self.show_skills,
+                !remote && !self.backlog.open && !self.show_skills && !self.show_archive,
                 |layout| {
                     layout
                         .on_action(cx.listener(Self::close_active_document))
@@ -2629,6 +2701,9 @@ impl Render for Desktop {
                             .into_any_element()
                     } else if self.show_skills {
                         self.skills_page(navigation_open, cx).into_any_element()
+                    } else if self.show_archive {
+                        self.archive_page(navigation_open, conversation_width, window, cx)
+                            .into_any_element()
                     } else if self.backlog.open {
                         self.backlog_page(navigation_open, conversation_width, cx)
                             .into_any_element()

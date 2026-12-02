@@ -221,6 +221,7 @@ impl Desktop {
             self.backlog.scroll.set_offset(Point::default());
         }
         self.show_skills = false;
+        self.show_archive = false;
         self.backlog.open = true;
         self.error = self
             .load_backlog()
