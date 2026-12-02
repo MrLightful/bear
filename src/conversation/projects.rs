@@ -243,6 +243,7 @@ impl Desktop {
 
     fn clear_project_conversation(&mut self) {
         self.subscription = None;
+        self.background_updates = None;
         self.side_chat_updates = None;
         self.command_log = None;
         self.pull_request_watch = None;
