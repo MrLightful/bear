@@ -65,6 +65,11 @@ fn desktop_path(name: &Path) -> Option<PathBuf> {
         .find(|path| is_executable(path))
 }
 
+#[cfg(unix)]
+pub(crate) fn desktop_executable(name: &Path) -> Option<PathBuf> {
+    on_path(name).or_else(|| desktop_path(name))
+}
+
 fn scripted_qualification() -> bool {
     #[cfg(all(feature = "qualification", target_os = "macos"))]
     return crate::qualification::scripted();

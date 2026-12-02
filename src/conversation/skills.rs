@@ -428,6 +428,7 @@ impl Desktop {
             return;
         }
         self.dismiss_workspace_popovers();
+        self.pause_remote_machine(cx);
         let skills = self.skills.get_or_insert_with(|| {
             cx.new(|cx| {
                 let mut skills = Skills::new(self.executor.clone(), window, cx);

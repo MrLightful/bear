@@ -179,10 +179,7 @@ impl Desktop {
         self.dismiss_workspace_popovers();
         self.show_skills = false;
         self.backlog.open = false;
-        #[cfg(unix)]
-        {
-            self.remote_project = None;
-        }
+        self.close_remote_machine(cx);
         self.show_archive = true;
         self.load_sidebar_checkouts(cx);
         self.load_archive_metadata(cx);
