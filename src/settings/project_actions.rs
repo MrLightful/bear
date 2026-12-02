@@ -126,8 +126,8 @@ impl Settings {
             .project(&self.detail_project)
             .map_or(&[][..], |project| project.actions.as_slice());
         let mut panel = v_flex()
-            .gap_3()
-            .child(heading("Terminal actions"))
+            .gap_2()
+            .child(section_title("Terminal actions"))
             .child(hint(
                 "The default action appears on the terminal’s play button.",
                 cx,

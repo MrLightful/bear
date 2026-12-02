@@ -498,112 +498,184 @@ impl Settings {
     }
 
     pub(super) fn projects_panel(&self, cx: &Context<Self>) -> Div {
-        let mut panel = v_flex().gap_3();
-        if let Some(input) = &self.project_name {
-            panel = panel.child(crate::ui::field("Project name", input)).child(
-                h_flex()
-                    .justify_end()
+        let active = self
+            .prefs
+            .projects
+            .iter()
+            .filter(|project| !project.archived);
+        let archived = self
+            .prefs
+            .projects
+            .iter()
+            .filter(|project| project.archived);
+        let has_active = active.clone().next().is_some();
+        let archived_count = archived.clone().count();
+
+        v_flex()
+            .gap_5()
+            .child(
+                v_flex()
                     .gap_2()
                     .child(
-                        Button::new("cancel-project")
-                            .small()
-                            .ghost()
-                            .label("Cancel")
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.project_name = None;
-                                view.focus.focus(window);
-                                cx.notify();
-                            })),
+                        h_flex()
+                            .justify_between()
+                            .gap_2()
+                            .flex_wrap()
+                            .child(section_title("Active projects"))
+                            .when(self.project_name.is_none(), |header| {
+                                header.child(control!(
+                                    "Add project",
+                                    Button::new("add-project")
+                                        .small()
+                                        .primary()
+                                        .icon(IconName::Plus)
+                                        .label("Add project")
+                                        .on_click(cx.listener(|view, _, window, cx| {
+                                            view.begin_project(window, cx);
+                                        }))
+                                ))
+                            }),
                     )
-                    .child(control!(
-                        "Create project",
-                        Button::new("create-project")
-                            .small()
-                            .primary()
-                            .label("Create project")
-                            .disabled(input.read(cx).value().trim().is_empty())
-                            .on_click(
-                                cx.listener(|view, _, window, cx| view.create_project(window, cx)),
-                            ),
-                    )),
-            );
-        } else {
-            panel = panel.child(h_flex().justify_end().child(control!("Add project",
-                Button::new("add-project").small().icon(IconName::Plus).label("Add project")
-                    .on_click(cx.listener(|view, _, window, cx| view.begin_project(window, cx)))
-            )));
-        }
-        for archived in [false, true] {
-            let projects = self
-                .prefs
-                .projects
-                .iter()
-                .filter(|project| project.archived == archived);
-            if archived && projects.clone().next().is_some() {
-                panel = panel.child(control!(
-                    "Archived projects",
-                    Button::new("toggle-archived-projects")
-                        .small()
-                        .ghost()
-                        .justify_start()
-                        .icon(if self.show_archived_projects {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .label("Archived projects")
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.show_archived_projects = !view.show_archived_projects;
-                            cx.notify();
-                        })),
-                ));
-                if !self.show_archived_projects {
-                    continue;
-                }
-            }
-            if projects.clone().next().is_none() {
-                continue;
-            }
-            let rows = projects.enumerate().map(|(index, project)| {
-                let id = project.id.clone();
-                v_flex()
-                    .when(index > 0, |row| {
-                        row.border_t_1().border_color(cx.theme().border)
+                    .when_some(self.project_name.as_ref(), |section, input| {
+                        section.child(
+                            settings_group(cx)
+                                .p_3()
+                                .gap_3()
+                                .child(crate::ui::field("Project name", input))
+                                .child(
+                                    h_flex()
+                                        .justify_end()
+                                        .gap_2()
+                                        .child(
+                                            Button::new("cancel-project")
+                                                .small()
+                                                .ghost()
+                                                .label("Cancel")
+                                                .on_click(cx.listener(|view, _, window, cx| {
+                                                    view.project_name = None;
+                                                    view.focus.focus(window);
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(control!(
+                                            "Create project",
+                                            Button::new("create-project")
+                                                .small()
+                                                .primary()
+                                                .label("Create project")
+                                                .disabled(input.read(cx).value().trim().is_empty())
+                                                .on_click(cx.listener(|view, _, window, cx| {
+                                                    view.create_project(window, cx);
+                                                })),
+                                        )),
+                                ),
+                        )
                     })
-                    .child(control!(
-                        format!("Project details/{}", project.name),
-                        Button::new(SharedString::from(id.to_string_lossy().into_owned()))
-                            .ghost()
-                            .w_full()
-                            .justify_start()
-                            .child(
-                                h_flex()
-                                    .gap_2()
-                                    .w_full()
-                                    .children(project.icon.iter().map(|icon| icon.render(px(20.))))
-                                    .when(project.icon.is_none(), |row| {
-                                        row.child(Icon::new(IconName::Folder).small())
-                                    })
-                                    .child(
-                                        label(project.name.clone()).flex_1().min_w_0().truncate()
-                                    )
-                                    .child(Icon::new(IconName::ChevronRight).small()),
-                            )
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.open_project_details(id.clone(), window, cx);
-                            }))
-                    ))
-            });
-            panel = panel.child(
-                v_flex()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .bg(cx.theme().sidebar)
-                    .children(rows),
-            );
-        }
-        panel
+                    .when(!has_active && self.project_name.is_none(), |section| {
+                        section.child(settings_group(cx).p_3().child(hint(
+                            "Add a project to group repositories and conversations.",
+                            cx,
+                        )))
+                    })
+                    .when(has_active, |section| {
+                        section.child(self.project_rows(active, cx))
+                    }),
+            )
+            .when(archived_count > 0, |panel| {
+                panel.child(
+                    v_flex()
+                        .gap_2()
+                        .child(control!(
+                            "Archived projects",
+                            Button::new("toggle-archived-projects")
+                                .ghost()
+                                .w_full()
+                                .justify_start()
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .child(
+                                            Icon::new(if self.show_archived_projects {
+                                                IconName::ChevronDown
+                                            } else {
+                                                IconName::ChevronRight
+                                            })
+                                            .small()
+                                        )
+                                        .child(section_title("Archived projects"))
+                                        .child(hint(archived_count.to_string(), cx)),
+                                )
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.show_archived_projects = !view.show_archived_projects;
+                                    cx.notify();
+                                })),
+                        ))
+                        .when(self.show_archived_projects, |section| {
+                            section.child(self.project_rows(archived, cx))
+                        }),
+                )
+            })
+    }
+
+    fn project_rows<'a>(
+        &self,
+        projects: impl Iterator<Item = &'a SavedProject>,
+        cx: &Context<Self>,
+    ) -> Div {
+        settings_group(cx).children(projects.enumerate().map(|(index, project)| {
+            let id = project.id.clone();
+            let repositories = match project.repositories.as_slice() {
+                [] => "No repositories".into(),
+                [path] => path.display().to_string(),
+                paths => format!("{} repositories", paths.len()),
+            };
+
+            div()
+                .when(index > 0, |row| {
+                    row.border_t_1().border_color(cx.theme().border)
+                })
+                .child(control!(
+                    format!("Project details/{}", project.name),
+                    destination_row(SharedString::from(id.to_string_lossy().into_owned()))
+                        .tooltip(project.name.clone())
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .gap_3()
+                                .child(
+                                    h_flex()
+                                        .size_7()
+                                        .flex_shrink_0()
+                                        .justify_center()
+                                        .rounded_md()
+                                        .bg(cx.theme().secondary)
+                                        .text_color(cx.theme().muted_foreground)
+                                        .children(
+                                            project.icon.iter().map(|icon| icon.render(px(20.)))
+                                        )
+                                        .when(project.icon.is_none(), |tile| {
+                                            tile.child(Icon::new(IconName::Folder).small())
+                                        }),
+                                )
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(label(project.name.clone()).truncate())
+                                        .child(hint(repositories, cx).text_xs().truncate()),
+                                )
+                                .child(
+                                    Icon::new(IconName::ChevronRight)
+                                        .small()
+                                        .text_color(cx.theme().muted_foreground)
+                                ),
+                        )
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.open_project_details(id.clone(), window, cx);
+                        }))
+                ))
+        }))
     }
 
     pub(super) fn project_details_panel(
@@ -638,7 +710,7 @@ impl Settings {
                                     .justify_between()
                                     .gap_2()
                                     .flex_wrap()
-                                    .child(heading("Conversations"))
+                                    .child(section_title("Conversations"))
                                     .child(control!(
                                         "New conversation",
                                         Button::new("new-project-conversation")
@@ -681,50 +753,61 @@ impl Settings {
             .when_some(project, |panel, project| {
                 let id = project.id.clone();
                 panel.child(
-                    h_flex()
+                    v_flex()
                         .gap_2()
-                        .flex_wrap()
-                        .child(control!(
-                            if project.archived {
-                                "Restore project"
-                            } else {
-                                "Archive project"
-                            },
-                            Button::new("archive-project")
-                                .small()
-                                .label(if project.archived {
-                                    "Restore project"
-                                } else {
-                                    "Archive project"
-                                })
-                                .on_click(cx.listener({
-                                    let id = id.clone();
-                                    move |view, _, window, cx| {
-                                        let mut prefs = view.prefs.clone();
-                                        if let Some(project) =
-                                            prefs.projects.iter_mut().find(|p| p.id == id)
-                                        {
-                                            project.archived = !project.archived;
-                                            let archived = project.archived;
-                                            if view.persist_projects(prefs, cx).is_ok() && archived
-                                            {
-                                                view.show_page(Page::Projects, window, cx);
-                                                cx.emit(SettingsEvent::ProjectArchived(id.clone()));
+                        .border_t_1()
+                        .border_color(cx.theme().border)
+                        .pt_4()
+                        .child(section_title("Project management"))
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .flex_wrap()
+                                .child(control!(
+                                    if project.archived {
+                                        "Restore project"
+                                    } else {
+                                        "Archive project"
+                                    },
+                                    Button::new("archive-project")
+                                        .small()
+                                        .label(if project.archived {
+                                            "Restore project"
+                                        } else {
+                                            "Archive project"
+                                        })
+                                        .on_click(cx.listener({
+                                            let id = id.clone();
+                                            move |view, _, window, cx| {
+                                                let mut prefs = view.prefs.clone();
+                                                if let Some(project) =
+                                                    prefs.projects.iter_mut().find(|p| p.id == id)
+                                                {
+                                                    project.archived = !project.archived;
+                                                    let archived = project.archived;
+                                                    if view.persist_projects(prefs, cx).is_ok()
+                                                        && archived
+                                                    {
+                                                        view.show_page(Page::Projects, window, cx);
+                                                        cx.emit(SettingsEvent::ProjectArchived(
+                                                            id.clone(),
+                                                        ));
+                                                    }
+                                                }
                                             }
-                                        }
-                                    }
-                                })),
-                        ))
-                        .child(control!(
-                            "Delete project",
-                            Button::new("delete-project")
-                                .small()
-                                .danger()
-                                .label("Delete project")
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    view.confirm_project_deletion(id.clone(), window, cx);
-                                })),
-                        )),
+                                        })),
+                                ))
+                                .child(control!(
+                                    "Delete project",
+                                    Button::new("delete-project")
+                                        .small()
+                                        .danger()
+                                        .label("Delete project")
+                                        .on_click(cx.listener(move |view, _, window, cx| {
+                                            view.confirm_project_deletion(id.clone(), window, cx);
+                                        })),
+                                )),
+                        ),
                 )
             })
     }
@@ -783,11 +866,10 @@ impl Settings {
     fn project_identity(&self, project: &SavedProject, cx: &Context<Self>) -> impl IntoElement {
         let root = project.id.clone();
         let name = project.name.clone();
-        let mut row = v_flex()
+        let mut row = settings_group(cx)
             .id(SharedString::from(root.to_string_lossy().into_owned()))
-            .gap_1()
-            .px_3()
-            .py_2();
+            .gap_2()
+            .p_3();
         if let Some((_, input)) = self
             .project_editor
             .as_ref()
@@ -824,83 +906,113 @@ impl Settings {
                     )),
             );
         } else {
-            row = row.child(
-                h_flex()
-                    .gap_2()
-                    .flex_wrap()
-                    .children(project.icon.iter().map(|icon| icon.render(px(20.))))
-                    .child(heading(name.clone()).flex_1().min_w_0().truncate())
-                    .child(control!(
-                        format!("Upload icon/{name}"),
-                        Button::new("upload-project-icon")
-                            .small()
-                            .ghost()
-                            .label(if project.icon.is_some() {
-                                "Change icon"
-                            } else {
-                                "Upload icon"
-                            })
-                            .disabled(self.choosing_project_icon)
-                            .on_click(cx.listener({
-                                let root = root.clone();
-                                move |view, _, _, cx| view.choose_project_icon(root.clone(), cx)
-                            }))
-                    ))
-                    .when(project.icon.is_some(), |row| {
-                        row.child(control!(
-                            format!("Remove icon/{name}"),
-                            Button::new("remove-project-icon")
+            row = row
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .child(
+                            h_flex()
+                                .size_8()
+                                .flex_shrink_0()
+                                .justify_center()
+                                .rounded_md()
+                                .bg(cx.theme().secondary)
+                                .children(project.icon.iter().map(|icon| icon.render(px(24.))))
+                                .when(project.icon.is_none(), |tile| {
+                                    tile.child(Icon::new(IconName::Folder).small())
+                                }),
+                        )
+                        .child(
+                            v_flex()
+                                .min_w_0()
+                                .child(heading(name.clone()).truncate())
+                                .when(project.archived, |name| name.child(hint("Archived", cx))),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .flex_wrap()
+                        .child(control!(
+                            format!("Upload icon/{name}"),
+                            Button::new("upload-project-icon")
                                 .small()
                                 .ghost()
-                                .label("Remove icon")
+                                .label(if project.icon.is_some() {
+                                    "Change icon"
+                                } else {
+                                    "Upload icon"
+                                })
                                 .disabled(self.choosing_project_icon)
                                 .on_click(cx.listener({
                                     let root = root.clone();
-                                    move |view, _, _, cx| {
-                                        if let Err(error) = view.set_project_icon(&root, None, cx) {
-                                            view.error = Some(format!("{error:#}"));
-                                            cx.notify();
-                                        }
-                                    }
+                                    move |view, _, _, cx| view.choose_project_icon(root.clone(), cx)
                                 }))
                         ))
-                    })
-                    .child(control!(
-                        format!("Rename project/{name}"),
-                        Button::new("rename-project")
-                            .small()
-                            .ghost()
-                            .label("Rename")
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                let input = cx.new(|cx| {
-                                    InputState::new(window, cx).default_value(name.clone())
-                                });
-                                cx.subscribe(&input, |view, _, event, cx| match event {
-                                    InputEvent::Change => cx.notify(),
-                                    InputEvent::PressEnter { .. } => view.rename_project(cx),
-                                    _ => (),
-                                })
-                                .detach();
-                                input.focus_handle(cx).focus(window);
-                                view.project_editor = Some((root.clone(), input));
-                                cx.notify();
-                            }))
-                    )),
-            );
+                        .when(project.icon.is_some(), |row| {
+                            row.child(control!(
+                                format!("Remove icon/{name}"),
+                                Button::new("remove-project-icon")
+                                    .small()
+                                    .ghost()
+                                    .label("Remove icon")
+                                    .disabled(self.choosing_project_icon)
+                                    .on_click(cx.listener({
+                                        let root = root.clone();
+                                        move |view, _, _, cx| {
+                                            if let Err(error) =
+                                                view.set_project_icon(&root, None, cx)
+                                            {
+                                                view.error = Some(format!("{error:#}"));
+                                                cx.notify();
+                                            }
+                                        }
+                                    }))
+                            ))
+                        })
+                        .child(control!(
+                            format!("Rename project/{name}"),
+                            Button::new("rename-project")
+                                .small()
+                                .ghost()
+                                .label("Rename")
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    let input = cx.new(|cx| {
+                                        InputState::new(window, cx).default_value(name.clone())
+                                    });
+                                    cx.subscribe(&input, |view, _, event, cx| match event {
+                                        InputEvent::Change => cx.notify(),
+                                        InputEvent::PressEnter { .. } => view.rename_project(cx),
+                                        _ => (),
+                                    })
+                                    .detach();
+                                    input.focus_handle(cx).focus(window);
+                                    view.project_editor = Some((root.clone(), input));
+                                    cx.notify();
+                                }))
+                        )),
+                );
         }
         row
     }
 
     fn project_repositories(&self, project: &SavedProject, cx: &Context<Self>) -> Div {
         v_flex()
-            .gap_1()
-            .child(heading("Repositories"))
-            .children(project.repositories.iter().map(|path| {
+            .gap_2()
+            .child(section_title("Repositories"))
+            .child(settings_group(cx)
+                .when(project.repositories.is_empty(), |group| {
+                    group.child(hint("No repositories attached.", cx).px_3().py_2())
+                })
+                .children(project.repositories.iter().enumerate().map(|(index, path)| {
                 let root = project.id.clone();
                 let repository = path.clone();
                 h_flex()
                     .id(SharedString::from(path.to_string_lossy().into_owned()))
                     .gap_2()
+                    .px_3()
+                    .py_2()
+                    .when(index > 0, |row| row.border_t_1().border_color(cx.theme().border))
                     .child(
                         hint(path.display().to_string(), cx)
                             .flex_1()
@@ -928,7 +1040,7 @@ impl Settings {
                                 }
                             }))
                     ))
-            }))
+            })))
             .child(h_flex().child(control!(
                 format!("Attach repositories/{}", project.name),
                 Button::new("attach-repositories")

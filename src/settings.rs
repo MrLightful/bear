@@ -577,6 +577,28 @@ fn validate_program(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn settings_group(cx: &App) -> Div {
+    v_flex()
+        .min_w_0()
+        .rounded_lg()
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(cx.theme().sidebar)
+}
+
+fn destination_row(id: impl Into<ElementId>) -> Button {
+    let mut button = Button::new(id)
+        .ghost()
+        .w_full()
+        .h(px(48.))
+        .flex_col()
+        .px_3()
+        .cursor_pointer();
+    // Stretch Button's inner label container across the row.
+    button.style().align_items = Some(AlignItems::Stretch);
+    button
+}
+
 impl Settings {
     fn section_link(
         page: Page,
@@ -585,84 +607,62 @@ impl Settings {
         cx: &Context<Self>,
     ) -> Div {
         let title = page.title();
-        let summary = control!(
-            format!("settings-summary/{title}"),
-            h_flex()
-                .gap_3()
+        div().child(control!(
+            title,
+            destination_row(title)
                 .child(
                     h_flex()
-                        .size_7()
-                        .flex_shrink_0()
-                        .justify_center()
-                        .rounded_md()
-                        .bg(cx.theme().secondary)
-                        .child(Icon::new(icon).small()),
-                )
-                .child(
-                    v_flex()
+                        .w_full()
                         .min_w_0()
-                        .items_start()
-                        .gap_0p5()
-                        .child(label(title))
+                        .gap_3()
                         .child(
-                            div()
-                                .text_xs()
+                            control!(
+                                format!("settings-summary/{title}"),
+                                h_flex()
+                                    .min_w_0()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(Icon::new(icon).small()),
+                                    )
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(label(title))
+                                            .child(hint(description, cx).text_xs().truncate()),
+                                    )
+                            )
+                            .flex_1()
+                            .min_w_0()
+                        )
+                        .child(control!(
+                            format!("settings-chevron/{title}"),
+                            Icon::new(IconName::ChevronRight)
+                                .small()
                                 .text_color(cx.theme().muted_foreground)
-                                .truncate()
-                                .child(description),
-                        ),
+                        )),
                 )
-        );
-        div()
-            .relative()
-            .child(control!(
-                title,
-                Button::new(title)
-                    .ghost()
-                    .w_full()
-                    .h(px(52.))
-                    .pl_4()
-                    .pr_12()
-                    .justify_start()
-                    .rounded_none()
-                    .cursor_pointer()
-                    .overflow_hidden()
-                    .child(summary)
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.show_page(page, window, cx);
-                    }))
-            ))
-            .child(
-                div()
-                    .absolute()
-                    .right_4()
-                    .top_0()
-                    .bottom_0()
-                    .flex()
-                    .items_center()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(control!(
-                        format!("settings-chevron/{title}"),
-                        Icon::new(IconName::ChevronRight).small()
-                    )),
-            )
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.show_page(page, window, cx);
+                }))
+        ))
     }
 
     fn overview(cx: &Context<Self>) -> Div {
         let group = |name, entries: &[(Page, IconName, &'static str)]| {
-            v_flex().gap_2().child(section_title(name)).child(
-                v_flex()
-                    .rounded_lg()
-                    .overflow_hidden()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .bg(cx.theme().sidebar)
-                    .children(entries.iter().enumerate().map(|(i, (page, icon, detail))| {
+            v_flex()
+                .gap_2()
+                .child(section_title(name))
+                .child(settings_group(cx).children(entries.iter().enumerate().map(
+                    |(i, (page, icon, detail))| {
                         Self::section_link(*page, icon.clone(), detail, cx).when(i > 0, |row| {
                             row.border_t_1().border_color(cx.theme().border)
                         })
-                    })),
-            )
+                    },
+                )))
         };
         v_flex()
             .gap_5()
@@ -672,7 +672,7 @@ impl Settings {
                     (
                         Page::General,
                         IconName::Settings2,
-                        "Messaging, notifications, and sleep",
+                        "Conversations, permissions, and alerts",
                     ),
                     (
                         Page::Appearance,
@@ -692,18 +692,18 @@ impl Settings {
                     (
                         Page::Projects,
                         IconName::Folder,
-                        "Manage Git checkouts saved for new conversations",
+                        "Saved projects and their repositories",
                     ),
                     #[cfg(unix)]
                     (
                         Page::Machines,
-                        IconName::SquareTerminal,
+                        IconName::Globe,
                         "Connect to a Git checkout over SSH",
                     ),
                     (
                         Page::Worktrees,
-                        IconName::Folder,
-                        "View checkouts and clean up unused worktrees",
+                        IconName::FolderOpen,
+                        "Checkout inventory and cleanup",
                     ),
                 ],
             ))
@@ -733,10 +733,11 @@ impl Settings {
                 ))
             )
         });
-        v_flex()
-            .gap_2()
-            .child(section_title("Color theme"))
-            .child(h_flex().gap_1().flex_wrap().children(theme_choices))
+        v_flex().gap_2().child(section_title("Color theme")).child(
+            settings_group(cx)
+                .p_3()
+                .child(h_flex().gap_1().flex_wrap().children(theme_choices)),
+        )
     }
 
     fn executable_field(&self, installed: bool, cx: &Context<Self>) -> Div {
@@ -804,7 +805,7 @@ impl Settings {
 }
 
 fn settings_column() -> Div {
-    v_flex().w_full().max_w(px(720.)).mx_auto().px_5()
+    v_flex().w_full().min_w_0().max_w(px(720.)).mx_auto().px_5()
 }
 
 impl Settings {
@@ -838,7 +839,7 @@ impl Settings {
             )
             .read(cx)
             .clone();
-        let body = settings_column().py_4().gap_3().child(content).when_some(
+        let body = settings_column().py_5().gap_3().child(content).when_some(
             self.error.clone(),
             |panel, error| {
                 panel.child(control!(
