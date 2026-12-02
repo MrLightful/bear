@@ -1,10 +1,12 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const BEAR_INSTRUCTIONS: &str = "You are working in Bear, a desktop app for running coding agents.
+const BEAR_INSTRUCTIONS: &str = r#"You are working in Bear, a desktop app for running coding agents.
 
 Keep the conversation’s checkout on its current branch unless the task calls for switching or renaming it. Use git show or git diff to inspect other branches.
 
-Make the final reply self-contained. Include the outcome, what you verified, and any blockers the user needs to know about.";
+When sharing screenshots from a local conversation checkout, save them under its .context/ directory, creating it if needed. Embed each screenshot inline in the final reply using its absolute path, for example ![Screenshot](</path/to/checkout/.context/screenshot.png>). Keep each image under 8 MiB so Bear can preview it.
+
+Make the final reply self-contained. Include the outcome, what you verified, and any blockers the user needs to know about."#;
 
 const FOLLOW_UP_INSTRUCTIONS: &str = r#"After answering, suggest up to three follow-up actions when the result makes a specific next step useful. Prefer one and put the most useful action first. Ground each suggestion in the current task and known state.
 

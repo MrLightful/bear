@@ -50,6 +50,9 @@ def main(executable):
             subprocess.run(["git", "init", "-q", checkout], check=True)
             (checkout / ".git/info/exclude").write_text("*.png\n")
             (checkout / "workspace chart.png").write_bytes(png)
+            screenshot = checkout / ".context" / "desktop screenshot.png"
+            screenshot.parent.mkdir()
+            screenshot.write_bytes(png)
             (case / "outside.png").write_bytes(png)
             (checkout / "outside.png").symlink_to(case / "outside.png")
             embedded = base64.b64encode(png).decode()
@@ -63,6 +66,7 @@ def main(executable):
                 f"- [![Web chart][web]]({link})\n\n"
                 f"> ![Embedded chart](data:image/png;base64,{embedded})\n\n"
                 f"![Absolute checkout path]({absolute})\n\n"
+                f"![Desktop screenshot](<{screenshot}>)\n\n"
                 "![Outside checkout](outside.png)\n\n"
                 "![Missing chart](missing.png)\n\n"
                 '`![Code stays text](<workspace chart.png>)`\n\n'
@@ -89,6 +93,7 @@ def main(executable):
                 {"see": "response-image/Workspace chart"},
                 {"see": "response-image/Embedded chart"},
                 {"see": "response-image/Absolute checkout path"},
+                {"see": "response-image/Desktop screenshot"},
                 {"see": "response-image-status/Outside checkout/Image unavailable"},
                 {"see": "response-image-status/Missing chart/Image unavailable"},
                 {"absent": "response-image/Code stays text"},
@@ -98,6 +103,7 @@ def main(executable):
 
             run_window(executable, state, [
                 {"see": "response-image/Workspace chart"},
+                {"see": "response-image/Desktop screenshot"},
                 {"see": "response-image/Embedded chart"},
                 {"click": "load-response-image/Web chart"},
                 {"see": "response-image/Web chart"},

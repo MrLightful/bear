@@ -24,6 +24,9 @@ for line in sys.stdin:
     if "id" not in request:
         continue
     method = request.get("method")
+    if method in ("thread/start", "thread/resume"):
+        instructions = request["params"]["developerInstructions"]
+        assert "![Screenshot](</path/to/checkout/.context/screenshot.png>)" in instructions
     result = {
         "thread/start": {"thread": {"id": thread}},
         "thread/resume": {"thread": {"id": thread}},
