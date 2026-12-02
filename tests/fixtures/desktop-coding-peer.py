@@ -67,7 +67,7 @@ for line in sys.stdin:
             assert prompt == "Inspect [#25](https://github.com/fixture/project/pull/25) please."
             turn = str(uuid4())
             emit(id=frame["id"], result={"turn": {"id": turn}})
-            complete("See PR #26 for the follow-up. Leave `#98` alone.")
+            complete("Pushed `c22e625` to PR #26 for the follow-up. Leave `#98` and `café noir` alone.")
             continue
         if prompt.startswith("Inspect pasted "):
             assert prompt == "Inspect pasted https://github.com/fixture/project/pull/25?tab=files#discussion_r1"
