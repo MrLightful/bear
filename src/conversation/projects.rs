@@ -163,19 +163,11 @@ impl Desktop {
 
     pub(super) fn workspace_project_name(&self, workspace: &Workspace, cx: &App) -> Option<String> {
         let settings = self.settings.read(cx);
+        let main_worktree = workspace.main_worktree.as_deref();
         settings
-            .checkout_project(&workspace.root)
+            .workspace_project(&workspace.root, main_worktree)
             .map(|project| project.name.clone())
-            .or_else(|| {
-                let main = workspace.main_worktree.as_deref()?;
-                settings
-                    .checkout_project(main)
-                    .map(|project| project.name.clone())
-                    .or_else(|| {
-                        main.file_name()
-                            .map(|name| name.to_string_lossy().into_owned())
-                    })
-            })
+            .or_else(|| Some(main_worktree?.file_name()?.to_string_lossy().into_owned()))
     }
 
     pub(super) fn launch_checkout(&self, cx: &App) -> PathBuf {

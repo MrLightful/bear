@@ -3,6 +3,36 @@ use huggler::RunStatus;
 
 use std::time::Instant;
 
+pub(super) struct ConversationCheckout {
+    root: PathBuf,
+    main_worktree: Option<PathBuf>,
+}
+
+// Git removes archived checkouts, but Huggler keeps their allocations.
+fn archived_worktree_sources(
+    runtime: &Huggler,
+    saved_checkouts: &[PathBuf],
+) -> HashMap<PathBuf, PathBuf> {
+    let mut sources = HashMap::new();
+    for checkout in saved_checkouts {
+        // Explicit associations for launches from saved linked checkouts take
+        // precedence. For older launches, use the saved main checkout.
+        if !git::main_worktree(checkout).is_ok_and(|main| main == *checkout) {
+            continue;
+        }
+        if let Ok(project) = runtime.open_project(checkout)
+            && let Ok(worktrees) = runtime.allocated_workspaces(&project.id)
+        {
+            sources.extend(
+                worktrees
+                    .into_iter()
+                    .map(|worktree| (worktree.root, checkout.clone())),
+            );
+        }
+    }
+    sources
+}
+
 pub(super) struct Sidebar {
     pub(super) width: f32,
     pub(super) focus: FocusHandle,
@@ -338,6 +368,104 @@ impl Desktop {
         list
     }
 
+    pub(super) fn load_sidebar_checkouts(&mut self, cx: &mut Context<Self>) {
+        if self.sidebar_checkout_lookup.is_some()
+            || !self
+                .settings
+                .read(cx)
+                .saved_projects()
+                .iter()
+                .any(|project| project.icon.is_some())
+        {
+            return;
+        }
+        let mut saved_checkouts: Vec<_> = self
+            .settings
+            .read(cx)
+            .saved_projects()
+            .iter()
+            .flat_map(|project| project.checkouts().cloned())
+            .collect();
+        saved_checkouts.sort_unstable();
+        if self.sidebar_saved_checkouts != saved_checkouts {
+            self.sidebar_checkouts.clear();
+            self.sidebar_saved_checkouts.clone_from(&saved_checkouts);
+        }
+        let ids: HashSet<_> = self
+            .threads
+            .iter()
+            .filter(|thread| !side_chat::is_side_chat(&thread.id))
+            .map(|thread| thread.id.clone())
+            .collect();
+        self.sidebar_checkouts.retain(|id, _| ids.contains(id));
+        let pending: Vec<_> = ids
+            .into_iter()
+            .filter(|id| !self.sidebar_checkouts.contains_key(id))
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        let runtime = self.runtime.clone();
+        let lookup = cx.background_spawn(async move {
+            let mut archived_sources = None;
+            pending
+                .into_iter()
+                .map(|id| {
+                    let checkout = runtime.thread_checkout(&id).ok().map(|root| {
+                        let main_worktree = if root.join(".git").is_file() {
+                            git::main_worktree(&root).ok()
+                        } else if !root.exists()
+                            && runtime.thread_checkout_is_archived(&id).unwrap_or(false)
+                        {
+                            archived_sources
+                                .get_or_insert_with(|| {
+                                    archived_worktree_sources(&runtime, &saved_checkouts)
+                                })
+                                .get(&root)
+                                .cloned()
+                        } else {
+                            None
+                        };
+                        ConversationCheckout {
+                            root,
+                            main_worktree,
+                        }
+                    });
+                    (id, checkout)
+                })
+                .collect::<Vec<_>>()
+        });
+        self.sidebar_checkout_lookup = Some(cx.spawn(async move |view, cx| {
+            let checkouts = lookup.await;
+            let _ = view.update(cx, |view, cx| {
+                view.sidebar_checkout_lookup = None;
+                view.sidebar_checkouts.extend(checkouts);
+                view.load_sidebar_checkouts(cx);
+                cx.notify();
+            });
+        }));
+    }
+
+    fn sidebar_project_icon<'a>(
+        &self,
+        thread: &ThreadId,
+        cx: &'a App,
+    ) -> Option<&'a crate::settings::projects::ProjectIcon> {
+        let settings = self.settings.read(cx);
+        let workspace = self.workspaces.get(thread);
+        let checkout = self.sidebar_checkouts.get(thread).and_then(Option::as_ref);
+        let root = workspace
+            .map(|workspace| &workspace.root)
+            .or_else(|| checkout.map(|checkout| &checkout.root))?;
+        let main_worktree = workspace
+            .and_then(|workspace| workspace.main_worktree.as_deref())
+            .or_else(|| checkout?.main_worktree.as_deref());
+        settings
+            .workspace_project(root, main_worktree)?
+            .icon
+            .as_ref()
+    }
+
     fn sidebar_row(
         &self,
         thread: &ConversationSummary,
@@ -358,12 +486,22 @@ impl Desktop {
             && !side_attention;
         // Button measures its custom label at its intrinsic width. Bound it to the
         // space inside the sidebar and row padding so long names get an ellipsis.
-        let content = v_flex()
-            .w(px(width - if can_stash { 108. } else { 76. }))
+        let icon = self.sidebar_project_icon(&id, cx);
+        let content_width = width - if can_stash { 108. } else { 76. };
+        let icon_size = px(16.);
+        let icon_gap = px(8.);
+        let title_width = px(content_width)
+            - if icon.is_some() {
+                icon_size + icon_gap
+            } else {
+                px(0.)
+            };
+        let title = v_flex()
+            .w(title_width)
             .items_start()
             .child(
                 div()
-                    .w_full()
+                    .w(title_width)
                     .truncate()
                     .text_size(crate::ui::control_text_size())
                     .when(selected, |title| title.font_weight(FontWeight::SEMIBOLD))
@@ -377,6 +515,12 @@ impl Desktop {
                         .child(status),
                 )
             });
+        let content = h_flex()
+            .items_start()
+            .w(px(content_width))
+            .gap(icon_gap)
+            .children(icon.map(|icon| icon.render(icon_size)))
+            .child(title);
         let settled = thread.settled;
         let action = if settled { "Reopen" } else { "Archive" };
         let group = "conversation-row";

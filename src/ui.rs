@@ -5,7 +5,7 @@ use gpui_component::{
     input::{Input, InputState},
     v_flex,
 };
-use std::rc::Rc;
+use std::{path::PathBuf, rc::Rc};
 
 pub(crate) fn init_theme(cx: &mut App) {
     let theme = Theme::global_mut(cx);
@@ -43,6 +43,23 @@ pub(crate) fn init_theme(cx: &mut App) {
         theme.light_theme.clone()
     };
     theme.apply_config(&active);
+}
+
+pub(crate) fn pick_paths(
+    options: PathPromptOptions,
+    cx: &mut App,
+) -> impl Future<Output = anyhow::Result<Vec<PathBuf>>> + use<> {
+    #[cfg(all(feature = "qualification", target_os = "macos"))]
+    let scripted = crate::qualification::take_file_selection(cx);
+    #[cfg(not(all(feature = "qualification", target_os = "macos")))]
+    let scripted: Option<Vec<PathBuf>> = None;
+    let choice = scripted.is_none().then(|| cx.prompt_for_paths(options));
+    async move {
+        match choice {
+            Some(choice) => Ok(choice.await??.unwrap_or_default()),
+            None => Ok(scripted.unwrap_or_default()),
+        }
+    }
 }
 
 pub(crate) fn control_text_size() -> Rems {
