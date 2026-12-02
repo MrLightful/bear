@@ -2948,7 +2948,7 @@ checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 [[package]]
 name = "huggler"
 version = "0.0.1"
-source = "git+https://github.com/MrLightful/huggler.git?rev=92efa78f456e8f181dacf1923b4827a99a595bae#92efa78f456e8f181dacf1923b4827a99a595bae"
+source = "git+https://github.com/MrLightful/huggler.git?rev=e40b7da430717183ec3a704fff98f9f985a67792#e40b7da430717183ec3a704fff98f9f985a67792"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2969,6 +2969,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.19",
  "tokio",
+ "toml_edit 0.25.13+spec-1.1.0",
  "unicode-segmentation",
  "url",
  "uuid",
@@ -6783,6 +6784,7 @@ dependencies = [
  "indexmap",
  "toml_datetime 1.1.1+spec-1.1.0",
  "toml_parser",
+ "toml_writer",
  "winnow 1.0.4",
 ]
 

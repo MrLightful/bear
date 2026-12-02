@@ -10,6 +10,7 @@ mod mcp;
 mod model_favorites;
 mod models;
 mod project_actions;
+mod project_mcp;
 pub(crate) mod projects;
 mod providers;
 mod setup;
@@ -244,6 +245,7 @@ enum Page {
     Providers,
     Projects,
     ProjectDetails,
+    ProjectMcp,
     #[cfg(unix)]
     Machines,
     Worktrees,
@@ -258,6 +260,7 @@ impl Page {
             Self::Providers => "Providers",
             Self::Projects => "Projects",
             Self::ProjectDetails => "Project details",
+            Self::ProjectMcp => "MCP",
             Self::Worktrees => "Worktrees",
             #[cfg(unix)]
             Self::Machines => "Machines",
@@ -268,6 +271,7 @@ impl Page {
         match self {
             Self::Overview => None,
             Self::ProjectDetails => Some(Self::Projects),
+            Self::ProjectMcp => Some(Self::ProjectDetails),
             _ => Some(Self::Overview),
         }
     }
@@ -284,6 +288,7 @@ pub struct Settings {
     project_name: Option<Entity<InputState>>,
     project_editor: Option<(PathBuf, Entity<InputState>)>,
     detail_project: PathBuf,
+    project_mcp: project_mcp::Panel,
     action_editor: Option<project_actions::ActionEditor>,
     adding_project: bool,
     show_archived_projects: bool,
@@ -304,11 +309,15 @@ impl EventEmitter<SettingsEvent> for Settings {}
 
 impl Settings {
     pub(crate) fn showing_projects(&self) -> bool {
-        matches!(self.page, Page::Projects | Page::ProjectDetails)
+        matches!(
+            self.page,
+            Page::Projects | Page::ProjectDetails | Page::ProjectMcp
+        )
     }
 
     pub(crate) fn detail_project_id(&self) -> Option<&Path> {
-        (self.page == Page::ProjectDetails).then_some(self.detail_project.as_path())
+        matches!(self.page, Page::ProjectDetails | Page::ProjectMcp)
+            .then_some(self.detail_project.as_path())
     }
 
     pub(crate) fn preferences(&self) -> &Preferences {
@@ -351,6 +360,7 @@ impl Settings {
             project_name: None,
             project_editor: None,
             detail_project: PathBuf::new(),
+            project_mcp: project_mcp::Panel::default(),
             action_editor: None,
             adding_project: false,
             show_archived_projects: false,
@@ -414,6 +424,9 @@ impl Settings {
         self.page = page;
         if page == Page::Worktrees {
             self.refresh_worktrees(cx);
+        }
+        if page == Page::ProjectMcp {
+            self.load_project_mcp(cx);
         }
         self.project_name = None;
         self.project_editor = None;
@@ -828,6 +841,7 @@ impl Settings {
             Page::Providers => self.render_provider_panel(cx),
             Page::Projects => self.projects_panel(cx),
             Page::ProjectDetails => self.project_details_panel(project_threads, cx),
+            Page::ProjectMcp => self.project_mcp_panel(cx),
             Page::Worktrees => self.worktrees_panel(cx),
             #[cfg(unix)]
             Page::Machines => self.machines_panel(cx),
@@ -856,6 +870,7 @@ impl Settings {
         let parent = self.page.parent().filter(|_| self.page != self.entry_page);
         let back = match parent {
             Some(Page::Projects) => "Back to Projects",
+            Some(Page::ProjectDetails) => "Back to project details",
             Some(_) => "Back to Settings",
             None => "Back to workspace",
         };
