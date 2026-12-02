@@ -365,7 +365,7 @@ impl Desktop {
             remote_projects: HashMap::new(),
             navigation: sidebar::Sidebar::new(288., cx),
             right_sidebar: sidebar::Sidebar::new(336., cx),
-            workspace_tab: WorkspaceTab::Changes,
+            workspace_tab: WorkspaceTab::Overview,
             overview: Default::default(),
             focus: cx.focus_handle(),
             workspaces: HashMap::new(),
