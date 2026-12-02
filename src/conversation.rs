@@ -10,6 +10,7 @@ mod mcp_status;
 mod models;
 mod project_actions;
 mod projects;
+mod pull_requests;
 mod queue;
 mod side_chat;
 mod sidebar;
@@ -177,6 +178,7 @@ pub struct Desktop {
     expanded_sections: HashMap<sidebar::Section, bool>,
     current: Option<ConversationDetail>,
     pull_request: Option<crate::github::Status>,
+    pull_request_repositories: Vec<String>,
     pull_request_watch: Option<Task<()>>,
     merged_pr_watch: Option<Task<()>>,
     pull_request_action: HashSet<ThreadId>,
@@ -334,6 +336,7 @@ impl Desktop {
             expanded_sections: HashMap::new(),
             current: None,
             pull_request: None,
+            pull_request_repositories: Vec::new(),
             pull_request_watch: None,
             merged_pr_watch: None,
             pull_request_action: HashSet::new(),

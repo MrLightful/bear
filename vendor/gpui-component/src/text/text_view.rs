@@ -42,6 +42,7 @@ struct TextViewElement {
     list_state: Option<ListState>,
     state: Entity<TextViewState>,
     on_link_click: Option<LinkHandler>,
+    link_preview: Option<LinkPreview>,
 }
 
 impl RenderOnce for TextViewElement {
@@ -52,6 +53,7 @@ impl RenderOnce for TextViewElement {
                 .map(|this| match &mut state.parsed_result {
                     Some(Ok(content)) => {
                         content.node_cx.on_link_click = self.on_link_click;
+                        content.node_cx.link_preview = self.link_preview;
                         this.child(content.root_node.render_root(
                             self.list_state.clone(),
                             &content.node_cx,
@@ -73,6 +75,17 @@ impl RenderOnce for TextViewElement {
 
 /// Callback that handles text link navigation instead of opening the URL directly.
 pub type LinkHandler = Arc<dyn Fn(&str, &mut Window, &mut App) + Send + Sync>;
+
+/// Space reserved before the label of a link decorated with an icon.
+pub const LINK_ICON_SPACE: &str = "\u{a0}\u{a0}\u{a0}";
+
+/// Optional decoration and tooltip for selected inline links.
+#[derive(Clone)]
+pub struct LinkPreview {
+    pub icon: fn(&str) -> Option<crate::IconName>,
+    pub tooltip: Arc<dyn Fn(&str, &mut Window, &mut App) -> Option<gpui::AnyView> + Send + Sync>,
+    pub on_layout: Option<fn(&str, gpui::Bounds<gpui::Pixels>, &mut App)>,
+}
 
 /// Type for code block actions generator function.
 pub(crate) type CodeBlockActionsFn =
@@ -105,6 +118,7 @@ pub struct TextView {
     scrollable: bool,
     code_block_actions: Option<Arc<CodeBlockActionsFn>>,
     on_link_click: Option<LinkHandler>,
+    link_preview: Option<LinkPreview>,
 }
 
 #[derive(PartialEq)]
@@ -440,6 +454,7 @@ impl TextView {
             scrollable: false,
             code_block_actions: None,
             on_link_click: None,
+            link_preview: None,
         }
     }
 
@@ -472,6 +487,7 @@ impl TextView {
             scrollable: false,
             code_block_actions: None,
             on_link_click: None,
+            link_preview: None,
         }
     }
 
@@ -506,6 +522,12 @@ impl TextView {
     /// Override navigation for links in text.
     pub fn on_link_click(mut self, handler: LinkHandler) -> Self {
         self.on_link_click = Some(handler);
+        self
+    }
+
+    /// Decorate selected inline links and show their custom tooltip when hovered.
+    pub fn link_preview(mut self, preview: LinkPreview) -> Self {
+        self.link_preview = Some(preview);
         self
     }
 
@@ -677,6 +699,7 @@ impl Element for TextView {
                 },
                 state: self.state.clone(),
                 on_link_click: self.on_link_click.clone(),
+                link_preview: self.link_preview.clone(),
             })
             .refine_style(&self.style)
             .vertical_scrollbar(list_state)

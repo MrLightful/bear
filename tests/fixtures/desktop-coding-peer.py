@@ -63,6 +63,25 @@ for line in sys.stdin:
         emit(id=frame["id"], result={"thread": {"id": session}, "model": "fixture-model"})
     elif method == "turn/start":
         prompt = params["input"][0]["text"]
+        if prompt.startswith("Inspect [#"):
+            assert prompt == "Inspect [#25](https://github.com/fixture/project/pull/25) please."
+            turn = str(uuid4())
+            emit(id=frame["id"], result={"turn": {"id": turn}})
+            complete("See PR #26 for the follow-up. Leave `#98` alone.")
+            continue
+        if prompt.startswith("Inspect pasted "):
+            assert prompt == "Inspect pasted https://github.com/fixture/project/pull/25?tab=files#discussion_r1"
+            turn = str(uuid4())
+            emit(id=frame["id"], result={"turn": {"id": turn}})
+            complete("See https://github.com/fixture/project/pull/26?tab=files for the follow-up.")
+            continue
+        if prompt.startswith("Attach proof for [#"):
+            assert "Attach proof for [#25](https://github.com/fixture/project/pull/25)" in prompt
+            assert "unstaged.txt" in prompt and "Original content" in prompt
+            turn = str(uuid4())
+            emit(id=frame["id"], result={"turn": {"id": turn}})
+            complete("Received the PR and attachment.")
+            continue
         if prompt.startswith("/create-pr\n"):
             assert 'Text attachment "PR context.txt"' in prompt
             assert "## Merge Danger" not in prompt

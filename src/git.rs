@@ -1252,19 +1252,9 @@ pub fn github_branch(root: &Path) -> Result<GitHubBranch> {
 
     let remote = match upstream_remote {
         Some(remote) => remote,
-        None => {
-            let remotes = execute(git(root).arg("remote"))?;
-            let remotes: Vec<_> = std::str::from_utf8(&remotes)?.lines().collect();
-            match remotes.as_slice() {
-                _ if remotes.contains(&"origin") => "origin".into(),
-                [remote] => (*remote).into(),
-                [] => bail!("Add a GitHub.com remote before creating a pull request."),
-                _ => bail!("Set the branch upstream to choose a GitHub.com remote."),
-            }
-        }
+        None => default_github_remote(root)?,
     };
-    let url = execute(git(root).args(["remote", "get-url", "--", &remote]))?;
-    let (owner, repo) = github_repository(std::str::from_utf8(&url)?.trim_end())
+    let (owner, repo) = github_remote_repository(root, &remote)
         .context("Create PR requires a GitHub.com remote.")?;
     Ok(GitHubBranch {
         owner,
@@ -1276,6 +1266,51 @@ pub fn github_branch(root: &Path) -> Result<GitHubBranch> {
         set_upstream: upstream_head.is_none(),
         synced: upstream_head.is_some() && in_sync,
     })
+}
+
+fn default_github_remote(root: &Path) -> Result<String> {
+    let remotes = execute(git(root).arg("remote"))?;
+    let remotes: Vec<_> = std::str::from_utf8(&remotes)?.lines().collect();
+    match remotes.as_slice() {
+        _ if remotes.contains(&"origin") => Ok("origin".into()),
+        [remote] => Ok((*remote).into()),
+        [] => bail!("Add a GitHub.com remote before creating a pull request."),
+        _ => bail!("Set the branch upstream to choose a GitHub.com remote."),
+    }
+}
+
+fn github_remote_repository(root: &Path, remote: &str) -> Result<(String, String)> {
+    let url = execute(git(root).args(["remote", "get-url", "--", remote]))?;
+    github_repository(std::str::from_utf8(&url)?.trim_end()).context("Expected a GitHub.com remote")
+}
+
+pub(crate) fn checkout_github_repository(path: &Path) -> Result<String> {
+    let root = checkout_root(path)?;
+    let branch = execute(git(&root).args(["symbolic-ref", "--quiet", "--short", "HEAD"])).ok();
+    let upstream = branch
+        .as_deref()
+        .and_then(|name| std::str::from_utf8(name).ok())
+        .map(|name| git_config(&root, &format!("branch.{}.remote", name.trim_end())))
+        .transpose()?
+        .flatten()
+        .filter(|remote| !matches!(remote.as_str(), "" | "."));
+    let preferred = upstream.as_deref().unwrap_or("origin");
+    let (owner, repo) = match github_remote_repository(&root, preferred) {
+        Ok(repository) => repository,
+        Err(_) => {
+            let remotes = execute(git(&root).arg("remote"))?;
+            let mut candidates = std::str::from_utf8(&remotes)?
+                .lines()
+                .filter_map(|remote| github_remote_repository(&root, remote).ok());
+            let first = candidates.next().context("Expected a GitHub.com remote")?;
+            ensure!(
+                candidates.all(|candidate| candidate == first),
+                "Multiple GitHub repositories match this checkout."
+            );
+            first
+        }
+    };
+    Ok(format!("{owner}/{repo}"))
 }
 
 fn git_config(root: &Path, key: &str) -> Result<Option<String>> {
@@ -1452,7 +1487,14 @@ fn github_repository(remote: &str) -> Option<(String, String)> {
         url.path().trim_start_matches('/').to_owned()
     };
     let (owner, repo) = path.trim_end_matches('/').split_once('/')?;
-    let repo = repo.strip_suffix(".git").unwrap_or(repo);
+    github_repository_path(owner, repo.strip_suffix(".git").unwrap_or(repo))
+        .map(|(owner, repo)| (owner.to_owned(), repo.to_owned()))
+}
+
+pub(crate) fn github_repository_path<'a>(
+    owner: &'a str,
+    repo: &'a str,
+) -> Option<(&'a str, &'a str)> {
     for part in [owner, repo] {
         if matches!(part, "" | "." | "..")
             || !part
@@ -1462,7 +1504,7 @@ fn github_repository(remote: &str) -> Option<(String, String)> {
             return None;
         }
     }
-    Some((owner.to_owned(), repo.to_owned()))
+    Some((owner, repo))
 }
 
 fn github_compare(owner: &str, repo: &str, base: Option<&str>, head: &str) -> String {
@@ -1722,6 +1764,28 @@ mod tests {
         );
         assert!(revert_file(root, &target).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "edited\n");
+    }
+
+    #[test]
+    fn detached_checkout_uses_the_only_github_repository() {
+        let dir = fixture();
+        let root = dir.path();
+        fs::write(root.join("fixture.txt"), "fixture").unwrap();
+        commit_fixture(root);
+        execute(git(root).args(["checkout", "--detach", "--quiet"])).unwrap();
+        execute(git(root).args([
+            "remote",
+            "add",
+            "origin",
+            "https://example.test/org/project",
+        ]))
+        .unwrap();
+        execute(git(root).args(["remote", "add", "github", "git@github.com:org/project.git"]))
+            .unwrap();
+        assert_eq!(checkout_github_repository(root).unwrap(), "org/project");
+        execute(git(root).args(["remote", "add", "another", "git@github.com:org/other.git"]))
+            .unwrap();
+        assert!(checkout_github_repository(root).is_err());
     }
 
     #[test]

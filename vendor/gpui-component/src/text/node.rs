@@ -191,18 +191,9 @@ impl Paragraph {
         let mut text = String::new();
 
         for c in self.children.iter() {
-            let state = c.state.lock().unwrap();
-            if let Some(selection) = &state.selection {
-                let part_text = state.text.clone();
-                text.push_str(&part_text[selection.start..selection.end]);
-            }
+            c.state.lock().unwrap().append_selection(&mut text);
         }
-
-        let state = self.state.lock().unwrap();
-        if let Some(selection) = &state.selection {
-            let all_text = state.text.clone();
-            text.push_str(&all_text[selection.start..selection.end]);
-        }
+        self.state.lock().unwrap().append_selection(&mut text);
 
         text
     }
@@ -390,6 +381,7 @@ impl CodeBlock {
                         vec![],
                         self.styles.clone(),
                         None,
+                        None,
                     ))
                     .when_some(node_cx.code_block_actions.clone(), |this, actions| {
                         this.child(
@@ -413,6 +405,7 @@ pub(crate) struct NodeContext {
     pub(crate) link_refs: HashMap<SharedString, LinkMark>,
     pub(crate) style: TextViewStyle,
     pub(super) on_link_click: Option<LinkHandler>,
+    pub(super) link_preview: Option<super::LinkPreview>,
     pub(crate) code_block_actions: Option<Arc<CodeBlockActionsFn>>,
 }
 
@@ -604,6 +597,7 @@ impl Paragraph {
                             links.clone(),
                             highlights.clone(),
                             node_cx.on_link_click.clone(),
+                            node_cx.link_preview.clone(),
                         )
                         .into_any_element(),
                     );
@@ -690,6 +684,7 @@ impl Paragraph {
                     links,
                     highlights,
                     node_cx.on_link_click.clone(),
+                    node_cx.link_preview.clone(),
                 )
                 .into_any_element(),
             );

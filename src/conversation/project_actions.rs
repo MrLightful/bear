@@ -222,13 +222,44 @@ impl Desktop {
     }
 
     pub(super) fn watch_pull_request(&mut self, cx: &mut Context<Self>) {
+        self.pull_request_repositories.clear();
         let Some(thread) = &self.current else { return };
         let id = thread.id.clone();
         let checkout = self.pull_request_checkout(&id);
+        let roots = self.workspaces[&id]
+            .changes
+            .read(cx)
+            .repo_checkouts()
+            .collect::<Vec<_>>();
         let executor = self.executor.clone();
         let background = cx.background_executor().clone();
         self.pull_request_watch = Some(cx.spawn(async move |view, cx| {
             loop {
+                let scan_roots = roots.clone();
+                let repositories = executor
+                    .spawn_blocking(move || {
+                        pull_requests::github_repositories(&scan_roots)
+                            .map(|(_, repository)| repository)
+                            .collect()
+                    })
+                    .await
+                    .unwrap_or_default();
+                if !matches!(
+                    view.update(cx, |view, cx| {
+                        if view.current.as_ref().is_none_or(|thread| thread.id != id) {
+                            return false;
+                        }
+                        if view.pull_request_repositories != repositories {
+                            view.pull_request_repositories = repositories;
+                            cx.notify();
+                        }
+                        true
+                    }),
+                    Ok(true)
+                ) {
+                    break;
+                }
+
                 let read = checkout.clone();
                 let status = executor
                     .spawn(async move { read.status().await })
@@ -250,7 +281,7 @@ impl Desktop {
         }));
     }
 
-    fn pull_request_checkout(&self, id: &ThreadId) -> Checkout {
+    pub(super) fn pull_request_checkout(&self, id: &ThreadId) -> Checkout {
         Checkout {
             runtime: self.runtime.clone(),
             thread: Some(id.clone()),

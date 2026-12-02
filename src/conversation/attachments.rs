@@ -453,8 +453,8 @@ impl Desktop {
         message: &MessageId,
         caption: SentAttachmentCaption<'_>,
         width: Pixels,
-        window: &Window,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> (Div, Option<Div>) {
         let SentAttachmentCaption {
             text: caption,
@@ -465,7 +465,7 @@ impl Desktop {
         // Account for the icon and gap in rems, plus the two one-pixel borders.
         let chip_extra = rems(2. * CHIP_SIDE_PADDING + 1.).to_pixels(rem) + px(2.);
         let label_width = (width - chip_extra).clamp(px(0.), MAX_SENT_LABEL_WIDTH);
-        let chip = |position: usize| {
+        let chip = |position: usize, cx: &Context<Self>| {
             self.sent_file_chip(thread, message, position, &names[position], label_width, cx)
         };
         let matches = references(caption, names.iter().map(String::as_str).enumerate());
@@ -476,12 +476,31 @@ impl Desktop {
             .filter(|((owner, _), _)| owner == message)
             .map(|((_, position), _)| *position);
         if matches.is_empty() {
+            if let Some(body) = pull_requests::caption(
+                format!("attachment-caption-{message}"),
+                caption,
+                width,
+                self.pull_request_checkout(thread),
+                self.executor.clone(),
+                window,
+                cx,
+            ) {
+                return (
+                    v_flex().child(body).child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap_1()
+                            .children((0..names.len()).map(|position| chip(position, cx))),
+                    ),
+                    preview,
+                );
+            }
             return (
                 caption_with_attachments(
                     caption,
                     || format!("{_author}/{caption}"),
                     width,
-                    (0..names.len()).map(chip),
+                    (0..names.len()).map(|position| chip(position, cx)),
                     window,
                     cx,
                 ),
@@ -492,8 +511,12 @@ impl Desktop {
         let make_row = || h_flex().max_w(width).flex_wrap().gap_x_1().gap_y_1();
         let mut body = v_flex().text_sm().line_height(MESSAGE_LINE_HEIGHT);
         let (first, _) = &matches[0];
-        let (prefix, first_line) =
-            split_caption_before_last_line(&caption[..first.start], width, window, cx);
+        let before = &caption[..first.start];
+        let (prefix, first_line) = if pull_requests::has_caption_links(before) {
+            (None, before)
+        } else {
+            split_caption_before_last_line(before, width, window, cx)
+        };
         if let Some(prefix) = prefix {
             body = body.child(
                 div()
@@ -504,7 +527,12 @@ impl Desktop {
         }
         let mut children = Vec::new();
         let mut rows = Vec::new();
-        let add_text = |text: &str, rows: &mut Vec<Div>, children: &mut Vec<Div>| {
+        let mut part = 0;
+        let mut add_text = |text: &str,
+                            rows: &mut Vec<Div>,
+                            children: &mut Vec<Div>,
+                            window: &mut Window,
+                            cx: &mut App| {
             for (index, line) in text.split('\n').enumerate() {
                 if index > 0 {
                     rows.push(
@@ -514,19 +542,33 @@ impl Desktop {
                     );
                 }
                 if !line.is_empty() {
-                    children.push(control!(
-                        format!("{_author}/{line}"),
-                        div().max_w(width).child(line.to_owned())
-                    ));
+                    let child = pull_requests::caption(
+                        format!("attachment-caption-{message}-{part}"),
+                        line,
+                        width,
+                        self.pull_request_checkout(thread),
+                        self.executor.clone(),
+                        window,
+                        cx,
+                    )
+                    .unwrap_or_else(|| div().max_w(width).child(line.to_owned()));
+                    children.push(control!(format!("{_author}/{line}"), child));
+                    part += 1;
                 }
             }
         };
-        add_text(first_line, &mut rows, &mut children);
+        add_text(first_line, &mut rows, &mut children, window, cx);
         let mut referenced = vec![false; names.len()];
         let mut end = first.start;
         for (range, position) in matches {
-            add_text(&caption[end..range.start], &mut rows, &mut children);
-            children.push(chip(position));
+            add_text(
+                &caption[end..range.start],
+                &mut rows,
+                &mut children,
+                window,
+                cx,
+            );
+            children.push(chip(position, cx));
             if preview_position == Some(position)
                 && let Some(panel) = preview.take()
             {
@@ -536,11 +578,11 @@ impl Desktop {
             referenced[position] = true;
             end = range.end;
         }
-        add_text(&caption[end..], &mut rows, &mut children);
+        add_text(&caption[end..], &mut rows, &mut children, window, cx);
         children.extend(
             (0..names.len())
                 .filter(|&position| !referenced[position])
-                .map(chip),
+                .map(|position| chip(position, cx)),
         );
         (
             body.children(rows).child(make_row().children(children)),

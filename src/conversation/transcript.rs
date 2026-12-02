@@ -614,6 +614,8 @@ impl Desktop {
         ResponseRenderContext {
             run,
             checkout: Some(&self.workspaces[&thread.id].root),
+            pull_requests: Some(self.pull_request_checkout(&thread.id)),
+            pull_request_repositories: &self.pull_request_repositories,
             desktop: Some(cx.weak_entity()),
             executor: &self.executor,
             scroll: &self.history_scroll,
@@ -703,17 +705,29 @@ impl Desktop {
             body = body.child(control!(
                 format!("{author}/{caption}"),
                 if outgoing || message.origin.is_some() {
-                    div()
-                        .text_sm()
-                        .line_height(MESSAGE_LINE_HEIGHT)
-                        .child(MessageText {
-                            text: caption.to_owned().into(),
-                            max_width: if outgoing {
-                                text_width
-                            } else {
-                                content_width.min(MAX_RESPONSE_WIDTH)
-                            },
-                        })
+                    let max_width = if outgoing {
+                        text_width
+                    } else {
+                        content_width.min(MAX_RESPONSE_WIDTH)
+                    };
+                    pull_requests::caption(
+                        format!("message-pr-{id}"),
+                        caption,
+                        max_width,
+                        self.pull_request_checkout(&thread.id),
+                        self.executor.clone(),
+                        window,
+                        cx,
+                    )
+                    .unwrap_or_else(|| {
+                        div()
+                            .text_sm()
+                            .line_height(MESSAGE_LINE_HEIGHT)
+                            .child(MessageText {
+                                text: caption.to_owned().into(),
+                                max_width,
+                            })
+                    })
                 } else {
                     prose(
                         format!("message-{id}"),

@@ -752,6 +752,8 @@ impl Desktop {
                         format!("side-{}", message.id.0),
                         text,
                         markdown_view::ResponseRenderContext {
+                            pull_requests: None,
+                            pull_request_repositories: &[],
                             run: &message.run_id,
                             checkout: None,
                             desktop: None,
