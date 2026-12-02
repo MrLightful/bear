@@ -96,6 +96,21 @@ impl AgentActivity {
     }
 }
 
+pub(super) fn native_child_status(status: huggler::NativeChildStatus) -> &'static str {
+    use huggler::NativeChildStatus;
+    match status {
+        NativeChildStatus::Starting => "Starting",
+        NativeChildStatus::Running => "Running",
+        NativeChildStatus::RequiresAction => "Needs input",
+        NativeChildStatus::Idle => "Idle",
+        NativeChildStatus::Unknown => "Status unavailable",
+        NativeChildStatus::Completed => "Completed",
+        NativeChildStatus::Interrupted => "Interrupted",
+        NativeChildStatus::Failed => "Failed",
+        NativeChildStatus::Disconnected => "Disconnected",
+    }
+}
+
 const COMPLETED: &str = "Conversation completed";
 
 fn completion_notification(thread: &ConversationSummary) -> Notification {

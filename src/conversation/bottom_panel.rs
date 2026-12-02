@@ -1,7 +1,6 @@
 use super::{sidebar::PanelTransition, *};
 use crate::ui::{keyboard_scroll_area, section_title};
-use gpui_component::text::TextView;
-use huggler::{Change, NativeChild, NativeChildStatus, NativeThreadId, RunStatus};
+use huggler::{Change, NativeChild, NativeThreadId, RunStatus};
 
 const HEADER_HEIGHT: f32 = 36.;
 const COLLAPSED_HEIGHT: f32 = HEADER_HEIGHT + 1.;
@@ -78,6 +77,13 @@ impl BottomPanel {
         self.active == Some(tab)
     }
 
+    fn select_latest_agent_if_unset(&mut self) {
+        if self.selected_process.is_none() {
+            self.selected_process = self.agents.last().map(ProcessId::for_agent);
+            self.process_detail_scroll.set_offset(point(px(0.), px(0.)));
+        }
+    }
+
     fn content_has_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx) && !self.header_focus.contains_focused(window, cx)
     }
@@ -112,20 +118,6 @@ fn run_label(status: RunStatus) -> Option<&'static str> {
     }
 }
 
-fn agent_status(status: NativeChildStatus) -> &'static str {
-    match status {
-        NativeChildStatus::Starting => "Starting",
-        NativeChildStatus::Running => "Running",
-        NativeChildStatus::RequiresAction => "Needs action",
-        NativeChildStatus::Idle => "Idle",
-        NativeChildStatus::Unknown => "Status unknown",
-        NativeChildStatus::Completed => "Completed",
-        NativeChildStatus::Interrupted => "Interrupted",
-        NativeChildStatus::Failed => "Failed",
-        NativeChildStatus::Disconnected => "Disconnected",
-    }
-}
-
 #[derive(Clone, PartialEq, Eq)]
 enum ProcessId {
     SubAgent(RunId, NativeThreadId),
@@ -134,6 +126,10 @@ enum ProcessId {
 }
 
 impl ProcessId {
+    fn for_agent(agent: &NativeChild) -> Self {
+        Self::SubAgent(agent.run_id.clone(), agent.thread_id.clone())
+    }
+
     fn element_id(&self) -> SharedString {
         match self {
             Self::SubAgent(run, thread) => format!("sub-agent/{}/{}", run.0, thread.0).into(),
@@ -176,6 +172,7 @@ impl Desktop {
                 view.update(cx, |view, cx| {
                     let panel = &mut view.workspaces.get_mut(&id)?.bottom_panel;
                     panel.agents = snapshot.native_children;
+                    panel.select_latest_agent_if_unset();
                     cx.notify();
                     Some(())
                 })
@@ -194,6 +191,7 @@ impl Desktop {
                             *agent = child;
                         } else {
                             panel.agents.push(child);
+                            panel.select_latest_agent_if_unset();
                         }
                         cx.notify();
                         Some(())
@@ -225,9 +223,9 @@ impl Desktop {
             .iter()
             .rev()
             .map(|agent| BackgroundProcess {
-                id: ProcessId::SubAgent(agent.run_id.clone(), agent.thread_id.clone()),
+                id: ProcessId::for_agent(agent),
                 name: &agent.path,
-                status: agent_status(agent.status),
+                status: agent_activity::native_child_status(agent.status),
                 message: agent.result.as_deref(),
             })
             .collect();
@@ -240,7 +238,7 @@ impl Desktop {
                 id: ProcessId::Conversation,
                 name: "Conversation agent",
                 status,
-                message: Some(&thread.streaming_text),
+                message: Some(follow_ups::visible_stream(&thread.streaming_text)),
             });
         }
         processes.extend(self.threads.iter().filter_map(|side| {
@@ -414,14 +412,14 @@ impl Desktop {
         }
         match process.message.filter(|text| !text.trim().is_empty()) {
             Some(text) => {
-                let message =
-                    TextView::markdown(process.id.element_id(), text.to_owned(), window, cx)
-                        .text_sm()
-                        .selectable(true);
-                body.child(control!(
-                    format!("Background message/{text}"),
-                    div().min_w_0().child(message)
-                ))
+                let message = markdown_view::Markdown::new(text).render(
+                    process.id.element_id().to_string(),
+                    text,
+                    None,
+                    window,
+                    cx,
+                );
+                body.child(control!(format!("Background message/{text}"), message))
             }
             None => body.child(hint("No reply yet", cx)),
         }

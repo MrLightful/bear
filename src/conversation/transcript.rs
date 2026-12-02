@@ -487,17 +487,7 @@ impl Desktop {
                 tail.extend(self.streaming(thread, response_width, window, cx));
             }
             for child in &thread.native_children {
-                let status = match child.status {
-                    huggler::NativeChildStatus::RequiresAction => "Needs input",
-                    huggler::NativeChildStatus::Starting => "Starting",
-                    huggler::NativeChildStatus::Running => "Running",
-                    huggler::NativeChildStatus::Idle => "Idle",
-                    huggler::NativeChildStatus::Unknown => "Status unavailable",
-                    huggler::NativeChildStatus::Completed => "Completed",
-                    huggler::NativeChildStatus::Interrupted => "Interrupted",
-                    huggler::NativeChildStatus::Failed => "Failed",
-                    huggler::NativeChildStatus::Disconnected => "Disconnected",
-                };
+                let status = agent_activity::native_child_status(child.status);
                 tail.push(activity_row(IconName::Bot, &child.path, Some(status), cx));
             }
         }
