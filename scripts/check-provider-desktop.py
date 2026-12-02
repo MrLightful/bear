@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise instance discovery in a macOS qualification build using isolated state."""
 import json
+import os
 import shlex
 from pathlib import Path
 import sqlite3
@@ -323,6 +324,126 @@ def check_mcp_settings(executable, tmp, env):
     assert all(frame.get("method") not in ("thread/start", "turn/start") for frame in frames)
 
 
+def check_project_mcp_settings(executable, tmp, env):
+    state = tmp / "project-mcp-state"
+    main = tmp.resolve() / "project-mcp-main"
+    linked = tmp.resolve() / "project-mcp-linked"
+    git_env = {key: value for key, value in env.items() if not key.startswith("GIT_")}
+    git_env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    subprocess.run(["git", "init", "-qb", "main", main], check=True, env=git_env)
+    subprocess.run([
+        "git", "-C", main, "-c", "commit.gpgsign=false",
+        "-c", "user.name=Fixture", "-c", "user.email=fixture@example.org",
+        "commit", "--allow-empty", "-qm", "Initial checkout",
+    ], check=True, env=git_env)
+    subprocess.run(
+        ["git", "-C", main, "worktree", "add", "-qb", "linked", linked], check=True, env=git_env,
+    )
+    (main / "mcp-managed").touch()
+    (linked / "mcp-stale-once").touch()
+    fixture = str(ROOT / "tests/fixtures/context-provider.py")
+    providers = tmp / "project-mcp-providers.json"
+    providers.write_text(json.dumps([
+        {"id": "alternate-codex", "driver": "codex", "executable": fixture,
+         "args": ["--alternate-mcp-fixture"]},
+        {"id": "unsupported", "driver": "acpRegistry", "executable": sys.executable},
+    ]))
+    env = dict(env, HUGGLER_CODEX=fixture, HUGGLER_PROVIDERS=str(providers))
+    state.mkdir()
+    (state / "preferences.json").write_text(json.dumps({
+        "projects": [{"id": str(main), "name": "MCP fixture", "repositories": [str(main)]}],
+    }))
+    open_project = [
+        {"resize": [1120, 860]}, {"click": "Open projects"}, {"click": "Project details/MCP fixture"},
+        {"click": "Project MCP settings"},
+    ]
+    override = "Project MCP override/docs/"
+    effective = "Project MCP effective/docs/"
+    select_checkout = {"click": "Project MCP checkout"}
+    main_choice = {"click": f"Main checkout · {main}"}
+    linked_choice = {"click": f"linked · {linked}"}
+    main_file = main / ".codex/config.toml"
+    linked_file = linked / ".codex/config.toml"
+    run_window(executable, state, [
+        *open_project,
+        {"see": effective + "Enabled/sessionFlags"}, {"see": override + "Inherit"},
+        {"click": "Project MCP Disable/docs"}, {"see": override + "Disabled"},
+        {"see": effective + "Enabled/sessionFlags"},
+        select_checkout, linked_choice,
+        {"see": effective + "Enabled/user"}, {"see": override + "Inherit"},
+        {"click": "Project MCP Enable/docs"}, {"contains": "Codex configuration changed."},
+        {"see": override + "Inherit"},
+        {"click": "Project MCP Enable/docs"}, {"see": override + "Enabled"},
+        {"see": effective + f"Enabled/project · {linked_file}"},
+        select_checkout, main_choice,
+        {"see": override + "Disabled"}, {"see": effective + "Enabled/sessionFlags"},
+        {"click": "Project MCP Inherit/docs"}, {"see": override + "Inherit"},
+        select_checkout, linked_choice,
+        {"see": override + "Enabled"},
+        {"click": "Project MCP provider"}, {"click": "alternate-codex"},
+        {"click": "Project MCP Inherit/docs"}, {"see": override + "Inherit"},
+        {"see": effective + "Enabled/user · alternate"},
+        {"click": "Project MCP Enable/docs"}, {"see": override + "Enabled"},
+        {"click": "Project MCP provider"}, {"click": "unsupported"},
+        {"see": "Project MCP unsupported"}, {"absent": "Project MCP Disable/docs"},
+    ], env)
+    assert "enabled" not in main_file.read_text()
+    assert "enabled = true" in linked_file.read_text()
+
+    alternate_log = linked / "alternate-mcp-frames.ndjson"
+    alternate_reads = [json.loads(line)["params"] for line in alternate_log.read_text().splitlines()
+                       if json.loads(line).get("method") == "config/read"]
+    # A read, both writes' validation probes, and the post-save refreshes.
+    assert len(alternate_reads) >= 7
+    assert all(read == {"cwd": str(linked), "includeLayers": True} for read in alternate_reads)
+    assert not (main / alternate_log.name).exists()
+
+    linked_log = linked / "frames.ndjson"
+    previous_frames = linked_log.read_text().splitlines()
+    (linked / "mcp-inactive").touch()
+    run_window(executable, state, [
+        *open_project, {"see": effective + "Enabled/sessionFlags"},
+        select_checkout, linked_choice,
+        {"see": "Project MCP inactive"}, {"see": effective + "Enabled/user"},
+        {"click": "Project MCP Disable/docs"},
+    ], env)
+    assert "enabled = true" in linked_file.read_text()
+    assert sum(json.loads(line).get("method") == "config/read"
+               for line in linked_log.read_text().splitlines()[len(previous_frames):]) == 1
+    (linked / "mcp-inactive").unlink()
+    invalid_config = linked_file.read_text() + "\n[\n"
+    linked_file.write_text(invalid_config)
+    run_window(executable, state, [
+        *open_project, {"see": effective + "Enabled/sessionFlags"}, select_checkout, linked_choice,
+        {"see": override + "Enabled"}, {"click": "Project MCP Disable/docs"},
+        {"contains": "Couldn’t edit the Codex project MCP configuration."},
+        {"see": override + "Enabled"},
+    ], env)
+    assert linked_file.read_text() == invalid_config
+
+    # At minimum window size, scroll the menu to a worktree past the visible rows.
+    for index in range(10):
+        branch = f"worktree-{index}"
+        extra = tmp.resolve() / branch
+        subprocess.run(
+            ["git", "-C", main, "worktree", "add", "-qb", branch, extra], check=True, env=git_env,
+        )
+    extra_config = extra / ".codex/config.toml"
+    extra_config.parent.mkdir()
+    extra_config.write_text("[mcp_servers.docs]\nenabled = false\n")
+    run_window(executable, state, [
+        *open_project, {"see": effective + "Enabled/sessionFlags"}, {"resize": [640, 440]},
+        select_checkout, {"hover": main_choice["click"]}, {"key": "up"},
+        {"click": f"{branch} · {extra}"},
+        {"see": effective + f"Disabled/project · {extra_config}"},
+    ], env)
+
+    for checkout in (main, linked):
+        frames = [json.loads(line) for line in (checkout / "frames.ndjson").read_text().splitlines()]
+        reads = [frame["params"] for frame in frames if frame.get("method") == "config/read"]
+        assert reads and all(read == {"cwd": str(checkout), "includeLayers": True} for read in reads)
+
+
 def check_mcp_status(executable, tmp, env):
     state = tmp / "mcp-state"
     state.mkdir()
@@ -389,6 +510,7 @@ def main():
         check_legacy_model_favorites(executable, tmp, env)
         check_suggestions(executable, tmp, env)
         check_mcp_settings(executable, tmp, env)
+        check_project_mcp_settings(executable, tmp, env)
         check_mcp_status(executable, tmp, env)
         state = tmp / "state"
         run_window(executable, state, steps, env)

@@ -52,11 +52,13 @@ def completed():
 
 
 acp = "app-server" not in sys.argv
+alternate_mcp = "--alternate-mcp-fixture" in sys.argv
 for line in sys.stdin:
     frame = json.loads(line)
     method = frame.get("method")
     params = frame.get("params", {})
-    with Path("frames.ndjson").open("a") as out:
+    log = "alternate-mcp-frames.ndjson" if alternate_mcp else "frames.ndjson"
+    with Path(log).open("a") as out:
         print(json.dumps(frame), file=out)
     if method == "initialize" and Path("fail-before-prompt").exists():
         sys.exit(1)
@@ -90,6 +92,46 @@ for line in sys.stdin:
             "supportedReasoningEfforts": [{"reasoningEffort": "medium"}, {"reasoningEffort": "high"}],
             **({"serviceTiers": [{"id": "priority", "name": "Fast"}]} if model == "fixture-deep" else {}),
         } for model in models]}
+    elif method == "config/read" and params.get("includeLayers") and "cwd" in params:
+        cwd = Path(params["cwd"])
+        assert cwd == Path.cwd()
+        target = cwd / ".codex" / "config.toml"
+        user = {"type": "user"}
+        if alternate_mcp:
+            user["profile"] = "alternate"
+        project = {"type": "project", "dotCodexFolder": str(target.parent)}
+        flags = {"type": "sessionFlags"}
+        server = {"url": "https://example.org/docs", "enabled": True}
+        layers = [{"name": user, "version": "user", "config": {"mcp_servers": {"docs": dict(server)}}}]
+        enabled_origin = user
+
+        if target.parent.is_dir():
+            text = target.read_text() if target.is_file() else ""
+            # The fixture writes just one setting through Huggler.
+            enabled = next((line for line in text.splitlines() if line.startswith("enabled = ")), None)
+            override = None if enabled is None else enabled == "enabled = true"
+            config = {} if override is None else {"mcp_servers": {"docs": {"enabled": override}}}
+            layer = {"name": project, "version": config_revision(text), "config": config}
+            if (cwd / "mcp-inactive").exists():
+                layer["disabledReason"] = "Fixture project is inactive"
+            else:
+                if override is not None:
+                    server["enabled"], enabled_origin = override, project
+            layers.append(layer)
+        if (cwd / "mcp-managed").exists():
+            server["enabled"], enabled_origin = True, flags
+            layers.append({"name": flags, "version": "flags",
+                           "config": {"mcp_servers": {"docs": {"enabled": True}}}})
+        marker = cwd / "mcp-stale-once"
+        if marker.exists():
+            marker.unlink()
+            layers[0]["version"] = "stale user version"
+        result = {
+            "config": {"mcp_servers": {"docs": server}},
+            "origins": {"mcp_servers.docs.url": {"name": user},
+                        "mcp_servers.docs.enabled": {"name": enabled_origin}},
+            "layers": layers,
+        }
     elif method == "config/read" and params.get("includeLayers"):
         assert params == {"includeLayers": True}
         path = Path("mcp-settings-fixture.json")
