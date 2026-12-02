@@ -176,7 +176,9 @@ def check(binary):
             {"click": "section/Ready/1"}, {"absent": "thread/Implementation"},
             {"click": "section/Ready/1"}, {"see": "thread/Implementation"},
             {"right_of": ["Send", "Attach files"]}, {"absent": "Send plan"},
-            {"absent": "Checking PR…"}, {"absent": "Create PR"}, {"right_of": ["Hide changes", "Open in"]},
+            {"absent": "Checking PR…"}, {"absent": "Create PR"}, {"absent": "Open in"},
+            {"click": "Overview tab"}, {"click": "Open in"}, {"see": "Open workspace in Finder"},
+            {"key": "escape"}, {"click": "Changes tab"},
             {"click": "Message"}, {"type": "Create the answer file."},
             {"click": "All files tab"}, {"hover": "Workspace file/fixture-tree"}, {"click": "Attach to chat/fixture-tree"},
             {"absent": "Workspace file/fixture-tree/nested"}, {"click": "Workspace file/fixture-tree"},
@@ -215,7 +217,7 @@ def check(binary):
         subprocess.run(["git", "init", "-q", other], check=True)
         run_window(binary, state, [
             {"see": "thread/Implementation"}, {"see": "Codex/Corrected the answer."}, {"resize": [640, 440]},
-            {"absent": "Checking PR…"}, {"absent": "Create PR"}, {"right_of": ["Show changes", "Open in"]},
+            {"absent": "Checking PR…"}, {"absent": "Create PR"}, {"absent": "Open in"},
             {"absent": f"Changed/{name}"}, {"click": "Show changes"}, {"see": f"Changed/{name}"},
             {"click": f"Open in/{name}"}, {"see": f"Open Finder/{name}"},
             {"see": f"Open Terminal/{name}"}, {"see": f"Open VS Code/{name}"},

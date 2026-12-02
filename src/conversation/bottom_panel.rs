@@ -305,7 +305,9 @@ impl Desktop {
             .when_some(panel.active, |panel, tab| {
                 let body = match tab {
                     #[cfg(target_os = "macos")]
-                    PanelTab::Terminal => self.terminal_pane(&thread.id, cx).into_any_element(),
+                    PanelTab::Terminal => {
+                        self.terminal_pane(&thread.id, width, cx).into_any_element()
+                    }
                     PanelTab::Traces => self
                         .trace_panel(&thread.id, width, window, cx)
                         .into_any_element(),

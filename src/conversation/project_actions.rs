@@ -48,42 +48,37 @@ impl PrAction {
 }
 
 impl Desktop {
-    pub(super) fn project_actions(&self, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn workspace_launcher(&self, cx: &Context<Self>) -> Div {
         let view = cx.weak_entity();
         let launcher = Button::new("open-project")
             .small()
             .compact()
             .ghost()
-            .child(
-                h_flex()
-                    .gap_1p5()
-                    .child(Icon::new(IconName::FolderOpen).small())
-                    .child(Icon::new(IconName::ChevronDown).xsmall()),
-            )
-            .tooltip("Open in")
+            .label("Open in")
+            .dropdown_caret(true)
             .dropdown_menu_with_anchor(Corner::TopRight, move |mut menu, _, _| {
                 for destination in OpenIn::OPTIONS {
                     let view = view.clone();
-                    menu = menu.item(PopupMenuItem::new(destination.label()).on_click(
-                        move |_, _, cx| {
+                    let name = destination.label();
+                    menu = menu.item(
+                        PopupMenuItem::element(move |_, _| {
+                            control!(format!("Open workspace in {name}"), div().child(name))
+                        })
+                        .on_click(move |_, _, cx| {
                             let _ = view.update(cx, |view, cx| {
                                 view.run_project_action(cx, move |root| {
                                     destination.open_workspace(&root)
                                 });
                             });
-                        },
-                    ));
+                        }),
+                    );
                 }
                 menu
             });
-        h_flex()
-            .gap_2()
-            .flex_shrink_0()
-            .child(control!("Open in", launcher))
-            .children(self.pull_request_control(cx))
+        control!("Open in", launcher).flex_shrink_0()
     }
 
-    fn pull_request_control(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
+    pub(super) fn pull_request_control(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
         let thread = self.current.as_ref().unwrap();
         let busy = self.pull_request_busy(&thread.id);
         let action = match &self.pull_request {
