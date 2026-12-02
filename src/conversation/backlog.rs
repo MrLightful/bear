@@ -649,13 +649,7 @@ impl Desktop {
             .child(self.new_draft_button(true, cx))
     }
 
-    fn draft_details(
-        &self,
-        draft: &SavedDraft,
-        message: &str,
-        editing: bool,
-        cx: &Context<Self>,
-    ) -> Div {
+    fn draft_details(&self, draft: &SavedDraft, editing: bool, cx: &Context<Self>) -> Div {
         let launch = &draft.launch;
         let branch = if launch.checkout.as_os_str().is_empty() {
             None
@@ -693,14 +687,6 @@ impl Desktop {
             .pt_4()
             .border_t_1()
             .border_color(cx.theme().border)
-            .when(!editing && !message.trim().is_empty(), |panel| {
-                panel.child(
-                    v_flex()
-                        .gap_1()
-                        .child(crate::ui::section_title("Message"))
-                        .child(draft_prompt_block(message.to_owned(), cx)),
-                )
-            })
             .when(!draft.files.is_empty(), |panel| {
                 panel.child(
                     v_flex()
@@ -780,7 +766,13 @@ impl Desktop {
             draft.files.iter().map(|file| file.name.as_str()),
         );
         let message = suggestions::provider_text(&message);
-        let preview = message.split_whitespace().collect::<Vec<_>>().join(" ");
+        let message = if message.trim().is_empty() {
+            "Attachment-only draft".into()
+        } else if expanded {
+            message.into_owned()
+        } else {
+            message.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
         let date = draft
             .created
             .with_timezone(&chrono::Local)
@@ -913,15 +905,8 @@ impl Desktop {
                     .when(edit.is_none(), |body| {
                         body.child(control!(
                             format!("Draft prompt/{}", launch.name),
-                            draft_prompt_block(
-                                if preview.is_empty() {
-                                    "Attachment-only draft".into()
-                                } else {
-                                    preview
-                                },
-                                cx
-                            )
-                            .line_clamp(3)
+                            draft_prompt_block(message, cx)
+                                .when(!expanded, |prompt| prompt.line_clamp(3))
                         ))
                     })
                     .when_some(edit, |body, edit| body.child(self.draft_editor(edit, cx)))
@@ -956,7 +941,7 @@ impl Desktop {
             .when(expanded, |row| {
                 row.child(control!(
                     format!("Draft details panel/{}", launch.name),
-                    self.draft_details(draft, &message, edit.is_some(), cx)
+                    self.draft_details(draft, edit.is_some(), cx)
                 ))
             });
         control!(format!("Draft card/{}", launch.name), row)
