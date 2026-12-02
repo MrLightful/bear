@@ -24,20 +24,20 @@ def check_shortcuts(binary):
             {"resize": [1120, 740]}, {"see": "thread/Keyboard shortcuts"}, {"see": "Changes tab"},
             {"key": "cmd-b"}, {"absent": "thread/Keyboard shortcuts"},
             {"key": "cmd-b"}, {"see": "thread/Keyboard shortcuts"},
-            {"key": "cmd-shift-b"}, {"absent": "Changes tab"},
-            {"key": "cmd-shift-b"}, {"see": "Changes tab"},
+            {"key": "cmd-alt-b"}, {"absent": "Changes tab"},
+            {"key": "cmd-alt-b"}, {"see": "Changes tab"},
             {"click": "All files tab"}, {"click": "Workspace file/notes.txt"},
             {"see": "Document text/Shortcut fixture\n"},
             {"key": "ctrl-tab"}, {"see": "Message"},
             {"key": "ctrl-shift-tab"}, {"see": "Document text/Shortcut fixture\n"},
             {"click": "Document mode/Raw"}, {"click": "Raw editor"}, {"type": "Updated"},
             {"key": "cmd-w"}, {"see": "Discard document edits"},
-            {"key": "ctrl-tab"}, {"key": "cmd-shift-b"},
+            {"key": "ctrl-tab"}, {"key": "cmd-alt-b"},
             {"see": "Discard document edits"}, {"see": "All files tab"},
             {"click": "Keep editing"}, {"see": "Raw editor"},
             {"resize": [640, 440]}, {"key": "cmd-shift-j"},
             {"see": "Message"}, {"absent": "All files tab"},
-            {"key": "cmd-shift-b"}, {"see": "All files tab"},
+            {"key": "cmd-alt-b"}, {"see": "All files tab"},
             {"key": "ctrl-tab"}, {"see": "Raw editor"}, {"absent": "All files tab"},
             {"key": "cmd-w"}, {"click": "Discard document edits"}, {"see": "Message"},
             *send_message("Wait for my next instruction."),
@@ -526,7 +526,7 @@ def check_transcript(binary):
             {"absent": "activity-item/docs / lookup"},
             {"click": "activity/2 tool calls · 2 messages"}, {"see": "activity-item/docs / lookup"},
             {"click": "activity/1 tool call"}, {"see": "activity-item/src/conversation.rs"},
-            {"right_of": ["Traces tab", "Changes tab"]}, {"click": "Traces tab"},
+            {"above": ["Changes tab", "Traces tab"]}, {"click": "Traces tab"},
             {"see": "Trace/docs / lookup"}, {"see": "Trace/src/conversation.rs"},
             {"see": f"Trace/{command}"}, {"absent": "Trace/Context compacted"},
             {"click": "Trace filter/MCP"}, {"see": "Trace/docs / lookup"},
@@ -560,8 +560,10 @@ def check_transcript(binary):
             {"see": "Tool trace/docs / lookup"},
             {"click": "Close Trace tab/docs / lookup"}, {"see": "Message"},
             {"click": "Trace filter/All"}, {"see": "Trace/docs / lookup"},
-            {"drag_x": ["Resize traces", 176]}, {"center_x": ["Resize traces", 960]},
-            {"screenshot": {"name": "Traces at minimum sidebar width", "component": "Traces tab"}},
+            {"resize": [640, 440]},
+            {"see": "Trace/docs / lookup"},
+            {"in_lower_half": "Traces tab"},
+            {"screenshot": {"name": "Traces in the compact bottom panel", "component": "Traces tab"}},
         ], env)
         run_window(binary, state, [
             {"see": "Context compacted"}, {"contains": "Codex/## Review summary"},
@@ -585,7 +587,7 @@ def check_virtual_lists(binary):
         env = isolated_env(root)
         env["HUGGLER_CODEX"] = str(ROOT / "tests/fixtures/desktop-transcript-peer.py")
         env["HUGGLER_TRACE_LIST_FIXTURE"] = "1"
-        changes_end = {"click_from_bottom_right": ["Changes list", [4, 8]]}
+        changes_end = {"click_from_bottom_right": ["Changes list", [4, 32]]}
         traces_end = {"click_from_bottom_right": ["Traces list", [4, 8]]}
         run_window(binary, root / "state", [
             *launch_thread(checkout, "Virtual lists", current=True),

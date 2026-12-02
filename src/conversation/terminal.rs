@@ -207,10 +207,6 @@ impl TerminalView {
         self.focus.focus(window);
     }
 
-    pub(super) fn is_focused(&self, window: &Window) -> bool {
-        self.focus.is_focused(window)
-    }
-
     pub(super) fn is_running(&self) -> bool {
         self.session.is_some()
     }

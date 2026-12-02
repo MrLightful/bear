@@ -191,7 +191,10 @@ impl Desktop {
     pub(super) fn refresh_traces(&mut self, after: Option<i64>) {
         if let Some(thread) = &self.current
             && let Some(workspace) = self.workspaces.get_mut(&thread.id)
-            && (self.workspace_tab == WorkspaceTab::Traces || workspace.documents.has_open_traces())
+            && (workspace
+                .bottom_panel
+                .is_showing(bottom_panel::PanelTab::Traces)
+                || workspace.documents.has_open_traces())
             && after.is_none_or(|cursor| {
                 self.runtime
                     .tool_traces_changed_since(&thread.id, cursor)
@@ -201,7 +204,10 @@ impl Desktop {
             workspace
                 .documents
                 .refresh_traces(&self.runtime, &thread.id);
-            if self.workspace_tab == WorkspaceTab::Traces {
+            if workspace
+                .bottom_panel
+                .is_showing(bottom_panel::PanelTab::Traces)
+            {
                 self.refresh_trace_list();
             }
         }
@@ -269,8 +275,8 @@ impl Desktop {
             }
             Ok(rows) => {
                 let row_thread = thread.clone();
-                // The panel has a leading border and the scroll viewport has a focus border.
-                let viewport_width = panel_width - px(1.) - LIST_MARGIN * 2.;
+                // Leave room for the list margins and the scroll viewport’s focus border.
+                let viewport_width = panel_width - LIST_MARGIN * 2.;
                 let row_width = viewport_width - px(2.);
                 let list = uniform_list(
                     "trace-list",
