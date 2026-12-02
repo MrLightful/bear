@@ -15,7 +15,7 @@ futures-lite = "2"
 gpui = { version = "0.2.2", features = ["runtime_shaders"] }
 gpui-component = "0.5.1"
 gpui-component-assets = "0.5.1"
-huggler = { git = "https://github.com/MrLightful/huggler.git", rev = "abeea9f5c322a30f6a67749b04bae55c5ae40a08", features = ["application", "machine"] }
+huggler = { git = "https://github.com/MrLightful/huggler.git", rev = "92efa78f456e8f181dacf1923b4827a99a595bae", features = ["application", "machine"] }
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 markdown = "1"
 mermaid-rs-renderer = { version = "0.3.1", default-features = false }

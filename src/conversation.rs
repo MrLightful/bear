@@ -321,16 +321,20 @@ impl Desktop {
                         }
                     }
                     #[cfg(unix)]
-                    SettingsEvent::OpenMachine(machine) => {
-                        view.open_machine(machine.clone(), window, cx)
+                    SettingsEvent::OpenMachine(machine, connection) => {
+                        view.open_machine(machine.clone(), connection.clone(), window, cx)
                     }
                     #[cfg(unix)]
                     SettingsEvent::ForgetMachine(machine) => {
                         let key = (machine.environment.clone(), machine.project.clone());
-                        if let Some(removed) = view.remote_projects.remove(&key)
+                        if view
+                            .remote_projects
+                            .get(&key)
+                            .is_some_and(|project| project.read(cx).is_for(machine))
+                            && let Some(removed) = view.remote_projects.remove(&key)
                             && view.remote_project.as_ref() == Some(&removed)
                         {
-                            view.remote_project = None;
+                            view.close_remote_machine(cx);
                         }
                     }
                     SettingsEvent::ProviderModels(id, refresh) => {
@@ -734,6 +738,7 @@ impl Desktop {
     fn open_machine(
         &mut self,
         machine: crate::machines::SavedMachine,
+        connection: Option<std::sync::Arc<huggler::machine::Connection>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -743,6 +748,9 @@ impl Desktop {
         self.backlog.open = false;
         self.error = None;
         let key = (machine.environment.clone(), machine.project.clone());
+        if self.remote_project.as_ref() != self.remote_projects.get(&key) {
+            self.pause_remote_machine(cx);
+        }
         let view = self.remote_projects.entry(key).or_insert_with(|| {
             cx.new(|cx| {
                 crate::machines::RemoteProject::new(
@@ -753,10 +761,25 @@ impl Desktop {
                 )
             })
         });
-        view.update(cx, |view, cx| view.set_machine(machine, window, cx));
+        view.update(cx, |view, cx| view.open(machine, connection, window, cx));
         self.remote_project = Some(view.clone());
         self.focus.focus(window);
         cx.notify();
+    }
+
+    fn pause_remote_machine(&self, _cx: &mut Context<Self>) {
+        #[cfg(unix)]
+        if let Some(project) = &self.remote_project {
+            project.update(_cx, |view, cx| view.pause_railway(cx));
+        }
+    }
+
+    fn close_remote_machine(&mut self, cx: &mut Context<Self>) {
+        self.pause_remote_machine(cx);
+        #[cfg(unix)]
+        {
+            self.remote_project = None;
+        }
     }
 
     fn showing_settings_or_skills(&self) -> bool {
@@ -790,10 +813,7 @@ impl Desktop {
         self.show_archive = false;
         self.show_skills = false;
         self.backlog.open = false;
-        #[cfg(unix)]
-        {
-            self.remote_project = None;
-        }
+        self.close_remote_machine(cx);
         self.mcp_status = None;
         self.workspaces[&id].refresh_after_checkout_update(self.workspace_tab, cx);
         self.workspaces
@@ -1132,6 +1152,7 @@ impl Desktop {
         self.dismiss_workspace_popovers();
         self.show_archive = false;
         self.show_skills = false;
+        self.pause_remote_machine(cx);
         self.show_settings = true;
         self.settings
             .update(cx, |settings, cx| settings.opened(target, window, cx));
@@ -1213,10 +1234,7 @@ impl Desktop {
         self.error = None;
         self.dismiss_workspace_popovers();
         self.launch_setup = setup;
-        #[cfg(unix)]
-        {
-            self.remote_project = None;
-        }
+        self.close_remote_machine(cx);
         if self.current.is_none() {
             self.focus_workspace(window, cx);
             cx.notify();
@@ -2741,7 +2759,7 @@ impl Render for Desktop {
                                                     .unwrap_or(machine.checkout.as_os_str())
                                                     .to_string_lossy();
                                                 let title =
-                                                    format!("{} · {name}", machine.target.host);
+                                                    format!("{} · {name}", machine.target.name());
                                                 control!(
                                                     format!("machine/{title}"),
                                                     Button::new(("machine", index))
@@ -2755,6 +2773,7 @@ impl Render for Desktop {
                                                             move |view, _, w, cx| {
                                                                 view.open_machine(
                                                                     machine.clone(),
+                                                                    None,
                                                                     w,
                                                                     cx,
                                                                 )

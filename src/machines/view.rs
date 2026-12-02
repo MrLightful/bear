@@ -1,4 +1,4 @@
-use super::ssh::{Connection, SavedMachine};
+use super::{EnvironmentMismatch, SavedMachine, railway_cli_error};
 use crate::{
     conversation::{
         conversation_error_response,
@@ -18,9 +18,9 @@ use gpui_component::{
 use huggler::{
     ConversationDetail, ConversationSummary, HistoryItem, MessageId, RequestId, Role, RunId,
     ThreadId,
-    machine::{Client, ClientError, Reply, Request},
+    machine::{Client, ClientError, Connection, Reply, Request},
 };
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -28,7 +28,7 @@ pub(crate) struct RemoteProject {
     machine: SavedMachine,
     executor: tokio::runtime::Handle,
     connection: Option<Task<()>>,
-    forward: Option<Connection>,
+    forward: Option<Arc<Connection>>,
     threads: Vec<ConversationSummary>,
     selected: Option<ThreadId>,
     selection_changed: watch::Sender<()>,
@@ -54,7 +54,7 @@ impl RemoteProject {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut view = Self {
+        let view = Self {
             machine,
             executor,
             connection: None,
@@ -85,20 +85,35 @@ impl RemoteProject {
             std::future::ready(())
         })
         .detach();
-        view.connect(window, cx);
         view
     }
 
-    pub fn set_machine(
+    pub fn open(
         &mut self,
         machine: SavedMachine,
+        connection: Option<Arc<Connection>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if machine != self.machine {
+        if machine != self.machine || connection.is_some() {
             self.disconnect();
             self.machine = machine;
-            self.connect(window, cx);
+        }
+        // Saved Railway entries open the checkout view first so the user can
+        // see the wake-up notice before reconnecting.
+        if connection.is_some() || !self.machine.target.is_railway() {
+            self.connect(connection, window, cx);
+        }
+    }
+
+    pub fn is_for(&self, machine: &SavedMachine) -> bool {
+        self.machine.same_checkout_route(machine)
+    }
+
+    pub fn pause_railway(&mut self, cx: &mut Context<Self>) {
+        if self.machine.target.is_railway() && self.connection.is_some() {
+            self.disconnect();
+            cx.notify();
         }
     }
 
@@ -110,10 +125,15 @@ impl RemoteProject {
     }
 
     fn client(&self) -> Option<&Client> {
-        self.forward.as_ref().map(|forward| &forward.client)
+        self.forward.as_ref().map(|forward| forward.client())
     }
 
-    fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn connect(
+        &mut self,
+        mut initial: Option<Arc<Connection>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.connection.is_some() {
             return;
         }
@@ -125,14 +145,16 @@ impl RemoteProject {
         self.connection = Some(cx.spawn_in(window, async move |view, cx| {
             let mut was_connected = false;
             loop {
-                let target = machine.target.clone();
-                let expected = machine.environment.clone();
-                let open =
-                    executor.spawn(async move { Connection::open(&target, Some(&expected)).await });
-                // Dropping a view or disconnecting also cancels a pending OpenSSH bootstrap.
-                let abort = AbortOnDrop(open.abort_handle());
-                let opened = open.await;
-                drop(abort);
+                let opened = if let Some(connection) = initial.take() {
+                    Ok(Ok(connection))
+                } else {
+                    let target = machine.target.clone();
+                    let expected = machine.environment.clone();
+                    let open = executor
+                        .spawn(async move { target.open(Some(&expected)).await.map(Arc::new) });
+                    let _abort = AbortOnDrop(open.abort_handle());
+                    open.await
+                };
                 let connection = match opened {
                     Ok(Ok(connection)) => connection,
                     Err(error) => {
@@ -142,8 +164,8 @@ impl RemoteProject {
                         break;
                     }
                     Ok(Err(error)) => {
-                        let message = error.to_string();
-                        if !was_connected || message.contains("different Huggler environment") {
+                        let message = format!("{error:#}");
+                        if !was_connected || error.is::<EnvironmentMismatch>() {
                             let _ = view
                                 .update_in(cx, |view, _, cx| view.connection_failed(message, cx));
                             break;
@@ -157,7 +179,7 @@ impl RemoteProject {
                     }
                 };
                 was_connected = true;
-                let client = connection.client.clone();
+                let client = connection.client().clone();
                 if view
                     .update_in(cx, |view, _, cx| {
                         view.forward = Some(connection);
@@ -171,6 +193,11 @@ impl RemoteProject {
                 {
                     return;
                 }
+                let poll_interval = if machine.target.is_railway() {
+                    Duration::from_secs(2)
+                } else {
+                    Duration::from_millis(350)
+                };
                 let mut fresh_connection = true;
                 let error = loop {
                     selection.borrow_and_update();
@@ -209,7 +236,9 @@ impl RemoteProject {
                                 before: None,
                             };
                             let response = match client.request(request).await {
-                                Err(ClientError::Rejected(_)) if after.is_some() => {
+                                Err(error @ ClientError::Rejected(_))
+                                    if after.is_some() && !railway_cli_error(&error) =>
+                                {
                                     client
                                         .request(Request::Detail {
                                             project,
@@ -231,6 +260,7 @@ impl RemoteProject {
                         };
                         Ok((list, detail))
                     });
+                    let _abort = AbortOnDrop(poll.abort_handle());
                     let outcome = tokio::select! {
                         result = &mut poll => result,
                         _ = selection.changed() => {
@@ -262,15 +292,16 @@ impl RemoteProject {
                         }
                         Ok(Err(ClientError::Connection(error))) => break error.to_string(),
                         Ok(Err(error)) => {
-                            let _ = view.update_in(cx, |view, _, cx| {
-                                view.connection_failed(error.to_string(), cx)
-                            });
+                            let error = machine.target.request_error(error);
+                            let message = format!("{error:#}");
+                            let _ = view
+                                .update_in(cx, |view, _, cx| view.connection_failed(message, cx));
                             return;
                         }
                         Err(error) => break error.to_string(),
                     }
                     tokio::select! {
-                        _ = cx.background_executor().timer(Duration::from_millis(350)) => (),
+                        _ = cx.background_executor().timer(poll_interval) => (),
                         _ = selection.changed() => (),
                     }
                 };
@@ -609,7 +640,10 @@ impl RemoteProject {
                         _ => (),
                     },
                     Ok(Ok(Reply::Responded)) => { view.pending = None; }
-                    Ok(Err(ClientError::Rejected(error))) => { view.pending = None; view.error = Some(error); }
+                    Ok(Err(error @ ClientError::Rejected(_))) if !railway_cli_error(&error) => {
+                        view.pending = None;
+                        view.error = Some(error.to_string());
+                    }
                     _ if matches!(view.pending, Some(Request::Permission { .. })) => {
                         view.pending = None;
                         view.error = Some("Bear could not confirm the approval. Check whether the request is still pending.".into());
@@ -703,8 +737,12 @@ impl Render for RemoteProject {
                     .child(
                         v_flex()
                             .min_w_0()
-                            .child(heading(self.machine.target.host.clone()))
-                            .child(hint(self.machine.checkout.display().to_string(), cx)),
+                            .child(heading(self.machine.target.name().to_owned()))
+                            .child(hint(self.machine.checkout.display().to_string(), cx))
+                            .when(
+                                self.machine.target.is_railway() && self.connection.is_none(),
+                                |info| info.child(hint("Connecting may wake the Railway VM.", cx)),
+                            ),
                     )
                     .child(
                         h_flex()
@@ -721,13 +759,18 @@ impl Render for RemoteProject {
                                         view.disconnect();
                                         cx.notify();
                                     }))
+                                    .into_any_element()
                             } else {
-                                Button::new("connect-machine")
-                                    .small()
-                                    .label("Connect")
-                                    .on_click(
-                                        cx.listener(|view, _, window, cx| view.connect(window, cx)),
-                                    )
+                                control!(
+                                    "Connect remote machine",
+                                    Button::new("connect-machine")
+                                        .small()
+                                        .label("Connect")
+                                        .on_click(cx.listener(|view, _, window, cx| {
+                                            view.connect(None, window, cx)
+                                        }))
+                                )
+                                .into_any_element()
                             }),
                     ),
             )
