@@ -9,6 +9,7 @@ mod launch_workspace;
 pub(crate) mod markdown_view;
 mod mcp_status;
 mod models;
+mod overview;
 mod project_actions;
 mod projects;
 mod pull_requests;
@@ -136,6 +137,7 @@ impl Workspace {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WorkspaceTab {
+    Overview,
     AllFiles,
     Changes,
     Traces,
@@ -145,6 +147,7 @@ enum WorkspaceTab {
 impl WorkspaceTab {
     fn label(self) -> &'static str {
         match self {
+            Self::Overview => "Overview",
             Self::AllFiles => "All files",
             Self::Changes => "Changes",
             Self::Traces => "Traces",
@@ -156,7 +159,7 @@ impl WorkspaceTab {
         match self {
             Self::AllFiles => workspace.files.update(cx, |tree, cx| tree.refresh(cx)),
             Self::Changes => workspace.changes.update(cx, |panel, cx| panel.refresh(cx)),
-            Self::Traces | Self::SideChat => {}
+            Self::Overview | Self::Traces | Self::SideChat => {}
         }
     }
 }
@@ -179,6 +182,7 @@ pub struct Desktop {
     navigation: sidebar::Sidebar,
     right_sidebar: sidebar::Sidebar,
     workspace_tab: WorkspaceTab,
+    overview: overview::Overview,
     focus: FocusHandle,
     workspaces: HashMap<ThreadId, Workspace>,
     unsaved_worktree_history: HashSet<ThreadId>,
@@ -362,6 +366,7 @@ impl Desktop {
             navigation: sidebar::Sidebar::new(288., cx),
             right_sidebar: sidebar::Sidebar::new(336., cx),
             workspace_tab: WorkspaceTab::Changes,
+            overview: Default::default(),
             focus: cx.focus_handle(),
             workspaces: HashMap::new(),
             unsaved_worktree_history: HashSet::new(),
@@ -1927,6 +1932,8 @@ impl Desktop {
             .child(crumb)
             .when(self.current.is_some(), |header| {
                 let action = match (self.workspace_tab, right_open) {
+                    (WorkspaceTab::Overview, true) => "Hide overview",
+                    (WorkspaceTab::Overview, false) => "Show overview",
                     (WorkspaceTab::AllFiles, true) => "Hide all files",
                     (WorkspaceTab::AllFiles, false) => "Show all files",
                     (WorkspaceTab::Changes, true) => "Hide changes",
@@ -1962,6 +1969,7 @@ impl Desktop {
             .gap_0p5()
             .children(
                 [
+                    WorkspaceTab::Overview,
                     WorkspaceTab::AllFiles,
                     WorkspaceTab::Changes,
                     WorkspaceTab::Traces,
@@ -1997,7 +2005,7 @@ impl Desktop {
                             .ghost()
                             .small()
                             .px_1p5()
-                            .when(width < 190., |button| button.xsmall().h_6().px_0p5())
+                            .when(width < 350., |button| button.xsmall().h_6().px_1())
                             .selected(self.workspace_tab == tab)
                             .when(self.workspace_tab == tab, |button| {
                                 button
@@ -2547,6 +2555,12 @@ impl Render for Desktop {
         } else {
             0.
         };
+        self.sync_overview(
+            right_open
+                && self.local_workspace_visible()
+                && self.workspace_tab == WorkspaceTab::Overview,
+            cx,
+        );
         let left_max =
             SidebarEdge::Left.max_width(viewport, narrow, self.right_sidebar.width, right);
         let right_max = SidebarEdge::Right.max_width(viewport, narrow, self.navigation.width, left);
@@ -2865,6 +2879,13 @@ impl Render for Desktop {
                 |layout, thread| {
                     let workspace = &self.workspaces[&thread.id];
                     let panel = match self.workspace_tab {
+                        WorkspaceTab::Overview => self
+                            .overview_panel(
+                                thread,
+                                px(right_width) - window.rem_size() * 1.5 - px(1.),
+                                cx,
+                            )
+                            .into_any_element(),
                         WorkspaceTab::AllFiles => workspace.files.clone().into_any_element(),
                         WorkspaceTab::Changes => workspace.changes.clone().into_any_element(),
                         WorkspaceTab::Traces => self
@@ -2912,6 +2933,7 @@ impl Render for Desktop {
                 self.current.is_some() && !self.show_settings && right == 1.,
                 |layout| {
                     let resize = match self.workspace_tab {
+                        WorkspaceTab::Overview => "Resize overview",
                         WorkspaceTab::AllFiles => "Resize all files",
                         WorkspaceTab::Changes => "Resize changes",
                         WorkspaceTab::Traces => "Resize traces",

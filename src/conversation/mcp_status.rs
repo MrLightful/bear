@@ -56,7 +56,10 @@ impl Desktop {
         if let Some(thread) = self.current.as_ref().map(|thread| thread.id.clone()) {
             self.open_terminal(
                 &thread,
-                super::terminal_pane::TerminalLaunch::Action(command),
+                super::terminal_pane::TerminalLaunch::Action {
+                    name: "MCP sign-in",
+                    command,
+                },
                 window,
                 cx,
             );
