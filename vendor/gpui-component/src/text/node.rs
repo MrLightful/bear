@@ -606,7 +606,11 @@ impl Paragraph {
                             highlights.clone(),
                             node_cx.on_link_click.clone(),
                         )
-                        .with_code_padding(std::mem::take(&mut code_ranges), cx.theme().accent)
+                        .with_inline_code(
+                            std::mem::take(&mut code_ranges),
+                            cx.theme().accent,
+                            node_cx.style.inline_code_radius,
+                        )
                         .into_any_element(),
                     );
                 }
@@ -652,11 +656,8 @@ impl Paragraph {
                             ..Default::default()
                         });
                     }
-                    if style.code {
-                        highlight.background_color = Some(cx.theme().accent);
-                        if !inner_range.is_empty() {
-                            code_ranges.push(inner_range.clone());
-                        }
+                    if style.code && !inner_range.is_empty() {
+                        code_ranges.push(inner_range.clone());
                     }
 
                     if let Some(mut link_mark) = style.link.clone() {
@@ -696,7 +697,11 @@ impl Paragraph {
                     highlights,
                     node_cx.on_link_click.clone(),
                 )
-                .with_code_padding(code_ranges, cx.theme().accent)
+                .with_inline_code(
+                    code_ranges,
+                    cx.theme().accent,
+                    node_cx.style.inline_code_radius,
+                )
                 .into_any_element(),
             );
         }
