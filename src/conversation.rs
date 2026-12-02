@@ -1943,18 +1943,20 @@ impl Desktop {
                     (WorkspaceTab::SideChat, true) => "Hide side chat",
                     (WorkspaceTab::SideChat, false) => "Show side chat",
                 };
-                header.child(self.project_actions(cx)).child(control!(
-                    action,
-                    Button::new("toggle-right-sidebar")
-                        .ghost()
-                        .small()
-                        .icon(IconName::PanelRight)
-                        .selected(right_open)
-                        .tooltip_with_action(action, &crate::ToggleWorkspaceSidebar, None)
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.toggle_workspace_sidebar(window, cx);
-                        }))
-                ))
+                header
+                    .children(self.pull_request_control(cx))
+                    .child(control!(
+                        action,
+                        Button::new("toggle-right-sidebar")
+                            .ghost()
+                            .small()
+                            .icon(IconName::PanelRight)
+                            .selected(right_open)
+                            .tooltip_with_action(action, &crate::ToggleWorkspaceSidebar, None)
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.toggle_workspace_sidebar(window, cx);
+                            }))
+                    ))
             })
     }
 

@@ -251,6 +251,28 @@ pub(super) fn pasted_references(text: &str) -> impl Iterator<Item = (Range<usize
         .map(|link| (link.range, link.pr.label()))
 }
 
+pub(super) fn explicit_references(text: &str) -> Vec<Reference> {
+    use markdown::mdast::Node;
+
+    fn collect(node: &Node, references: &mut Vec<Reference>) {
+        if let Node::Link(link) = node {
+            references.extend(Reference::from_url(&link.url));
+        } else if let Some(children) = node.children() {
+            for child in children {
+                collect(child, references);
+            }
+        }
+    }
+
+    let mut references = Vec::new();
+    if text.contains("https://github.com/")
+        && let Ok(root) = markdown::to_mdast(text, &markdown::ParseOptions::gfm())
+    {
+        collect(&root, &mut references);
+    }
+    references
+}
+
 fn pasted_links(text: &str) -> Vec<DisplayLink<'_>> {
     if !text.contains("https://github.com/") {
         return Vec::new();

@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import parse_qs, urlsplit
 
 from desktop_check import ROOT, isolated_env, launch_thread, run_window, send_message
 
@@ -129,11 +130,32 @@ def github_response(fixture, query, variables):
 class GitHubHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         assert self.headers["Authorization"] == "Bearer fixture-token"
-        assert self.path == "/repos/fixture/project/pulls"
-        data = json.dumps([{"number": 12, "title": "Fixture open reference", "state": "open"}]).encode()
+        url = urlsplit(self.path)
+        next_page = False
+        if url.path == "/repos/fixture/project/pulls/25":
+            requests = {"number": 25, "title": "Fixture merged reference", "state": "closed",
+                        "draft": False, "merged_at": "2025-01-01T00:00:00Z"}
+        else:
+            assert url.path == "/repos/fixture/project/pulls"
+            query = parse_qs(url.query)
+            first = {"number": 12, "title": "Fixture open reference", "state": "open", "draft": False}
+            second = {"number": 13, "title": "Second review PR", "state": "open", "draft": True}
+            unrelated = {"number": 90, "title": "Unrelated PR", "state": "open", "draft": False}
+            head = query.get("head")
+            if head == ["fixture:review"]:
+                assert query["state"] == ["all"]
+                next_page = query["page"] == ["1"]
+                requests = [first] if next_page else [second]
+            elif head:
+                requests = []
+            else:
+                requests = [first, second, unrelated] if query else [first]
+        data = json.dumps(requests).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
+        if next_page:
+            self.send_header("Link", '</repos/fixture/project/pulls?page=2>; rel="next"')
         self.end_headers()
         self.wfile.write(data)
 
@@ -198,7 +220,7 @@ def github_api(fixture):
             thread.join()
 
 
-def check(binary, *, settlement_only=False, references_only=False):
+def check(binary, *, settlement_only=False, references_only=False, overview_only=False):
     with (
         tempfile.TemporaryDirectory(prefix="huggler desktop PR ") as tmp,
         github_api(Path(tmp) / "pr.json") as origin,
@@ -265,6 +287,9 @@ def check(binary, *, settlement_only=False, references_only=False):
             "commits": {"nodes": [{"commit": {"statusCheckRollup": None}}]},
         }
 
+        if overview_only:
+            check_overview(binary, state, checkout, env, fixture)
+            return
         if references_only:
             check_references(binary, state, checkout, env, fixture)
             return
@@ -292,9 +317,9 @@ def check(binary, *, settlement_only=False, references_only=False):
             }))
 
         hidden = ({"absent": "Checking PR…"}, {"absent": "Create PR"})
-        show(None, *launch_thread(checkout, "Review", current=True), {"see": "Open in"}, *hidden)
+        show(None, *launch_thread(checkout, "Review", current=True), {"see": "Hide changes"}, *hidden)
         (checkout / "ignored.log").write_text("Ignore this.\n")
-        show(None, {"see": "Open in"}, *hidden)
+        show(None, {"see": "Hide changes"}, *hidden)
 
         # Local changes alone make Create PR available. GitHub receives the commit made by the click.
         (checkout / "staged.txt").write_text("Staged content\n")
@@ -361,7 +386,7 @@ def check(binary, *, settlement_only=False, references_only=False):
 
         with ThreadPoolExecutor() as pool:
             queued = pool.submit(release_when_pr_is_queued)
-            show(None, {"see": "Create PR"}, {"right_of": ["Create PR", "Open in"]},
+            show(None, {"see": "Create PR"}, {"right_of": ["Hide changes", "Create PR"]},
                  *send_message("Finish the pending review changes."),
                  {"contains": "Preparing the final review change."},
                  {"click": "Create PR"}, {"see": "You//create-pr"}, {"see": "Merge"})
@@ -436,7 +461,7 @@ def check(binary, *, settlement_only=False, references_only=False):
              {"see": "Auto-merge on"})
         show(dict(pr, isMergeQueueEnabled=True), {"resize": [640, 440]}, {"see": "Queue merge"},
              {"next_prompt_answer": 1}, {"click": "Queue merge"},
-             {"right_of": ["Merge queued", "Open in"]}, {"right_of": ["Show changes", "Merge queued"]})
+             {"right_of": ["Show changes", "Merge queued"]})
         show(pr, {"see": "Merge"}, {"next_prompt_answer": 0}, {"click": "Merge"}, {"see": "Merge"})
         assert json.loads(fixture.read_text())["state"] == "OPEN"
         changed_head = dict(pr, headRefOid="0" * 40)
@@ -470,8 +495,34 @@ def check(binary, *, settlement_only=False, references_only=False):
         checkout = root / "repository"
         commit("Local commit on main")
         (checkout / "local.txt").write_text("Local changes on main.\n")
-        show(None, *launch_thread(checkout, "Base checkout", current=True), {"see": "Open in"}, *hidden)
+        show(None, *launch_thread(checkout, "Base checkout", current=True), {"see": "Hide changes"}, *hidden)
     print("Native PR actions passed with a local GitHub fixture and a scripted Codex peer")
+
+
+def check_overview(binary, state, checkout, env, fixture):
+    fixture.write_text("null")
+    run_window(binary, state, [
+        *launch_thread(checkout, "PR overview", current=True),
+        *send_message("Inspect [#25](https://github.com/fixture/project/pull/25) please."),
+        {"absent": "Open in"},
+        {"click": "Overview tab"},
+        {"see": "#12 Fixture open reference"},
+        {"see": "#13 Second review PR"},
+        {"see": "#25 Fixture merged reference"},
+        {"absent": "#90 Unrelated PR"},
+        {"click": "#13 Second review PR"},
+        {"opened_url": "https://github.com/fixture/project/pull/13"},
+        *launch_thread(checkout, "Another conversation", current=True),
+        {"see": "#13 Second review PR"},
+        {"absent": "#25 Fixture merged reference"},
+        {"click": "Open in"}, {"see": "Open workspace in Finder"},
+        {"see": "Open workspace in Terminal"}, {"see": "Open workspace in VS Code"},
+        {"key": "escape"},
+        {"resize": [640, 640]}, {"see": "Show overview"}, {"absent": "Open in"},
+        {"click": "Show overview"}, {"see": "Resize overview"}, {"click": "Open in"},
+        {"see": "Open workspace in Finder"}, {"key": "escape"},
+    ], env)
+    print("Conversation PR overview and Open in menu passed at wide and compact widths")
 
 
 def check_references(binary, state, checkout, env, fixture):
@@ -577,4 +628,5 @@ def check_settlement(binary, state, checkout, env, fixture, pr):
 
 if __name__ == "__main__":
     check(Path(sys.argv[1]).resolve(), settlement_only="--settlement-only" in sys.argv[2:],
-          references_only="--references-only" in sys.argv[2:])
+          references_only="--references-only" in sys.argv[2:],
+          overview_only="--overview-only" in sys.argv[2:])

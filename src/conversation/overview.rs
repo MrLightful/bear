@@ -2,7 +2,10 @@ use super::*;
 use crate::github::{github_api_origin, github_authorization};
 use huggler::RunStatus;
 use serde::Deserialize;
-use std::time::Duration;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 #[derive(Default)]
 pub(super) struct Overview {
@@ -15,7 +18,8 @@ pub(super) struct Overview {
 #[derive(PartialEq)]
 struct RepositoryPullRequests {
     name: String,
-    requests: Result<Vec<PullRequest>, String>,
+    requests: Vec<PullRequest>,
+    load_failed: bool,
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -41,10 +45,48 @@ impl PullRequest {
     }
 }
 
-async fn repository_pull_requests(
+#[derive(Default)]
+struct RepositoryScope {
+    heads: BTreeSet<String>,
+    numbers: BTreeSet<u64>,
+}
+
+fn conversation_references(
+    runtime: &Huggler,
+    thread: &ThreadId,
+) -> huggler::Result<Vec<pull_requests::Reference>> {
+    let mut references = HashSet::new();
+    let mut before = None;
+    loop {
+        let page = runtime
+            .detail(thread, before.as_ref(), "https://github.com/", 100)?
+            .history;
+        for item in page.messages {
+            let (preview, truncated) = item
+                .files
+                .as_ref()
+                .map_or((item.message.text.as_str(), item.truncated), |files| {
+                    (files.caption.as_str(), files.truncated)
+                });
+            let full = truncated
+                .then(|| runtime.read_message_body(thread, &item.message.id))
+                .transpose()?;
+            references.extend(pull_requests::explicit_references(
+                full.as_deref().unwrap_or(preview),
+            ));
+        }
+        before = page.older;
+        if before.is_none() {
+            return Ok(references.into_iter().collect());
+        }
+    }
+}
+
+async fn branch_pull_requests(
     client: &reqwest::Client,
     authorization: &str,
     repository: &str,
+    head: &str,
 ) -> anyhow::Result<Vec<PullRequest>> {
     let url = format!("{}/repos/{repository}/pulls", github_api_origin());
     let mut requests = Vec::new();
@@ -54,6 +96,7 @@ async fn repository_pull_requests(
             .header(reqwest::header::AUTHORIZATION, authorization)
             .query(&[
                 ("state", "all"),
+                ("head", head),
                 ("per_page", "100"),
                 ("page", &page.to_string()),
             ])
@@ -77,8 +120,25 @@ async fn repository_pull_requests(
 }
 
 async fn load_pull_requests(
-    repositories: Vec<String>,
+    branches: Vec<git::GitHubBranch>,
+    references: Vec<pull_requests::Reference>,
 ) -> anyhow::Result<Vec<RepositoryPullRequests>> {
+    let mut repositories = BTreeMap::<String, RepositoryScope>::new();
+    for branch in branches {
+        let repository = format!("{}/{}", branch.owner, branch.repo).to_ascii_lowercase();
+        repositories
+            .entry(repository)
+            .or_default()
+            .heads
+            .insert(format!("{}:{}", branch.owner, branch.head));
+    }
+    for reference in references {
+        repositories
+            .entry(reference.repository.to_ascii_lowercase())
+            .or_default()
+            .numbers
+            .insert(reference.number);
+    }
     if repositories.is_empty() {
         return Ok(Vec::new());
     }
@@ -88,20 +148,57 @@ async fn load_pull_requests(
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(20))
         .build()?;
+    let origin = github_api_origin();
     let mut jobs = tokio::task::JoinSet::new();
-    for name in repositories {
+    for (name, scope) in repositories {
         let client = client.clone();
         let authorization = authorization.clone();
+        let origin = origin.clone();
         jobs.spawn(async move {
-            let requests = repository_pull_requests(&client, &authorization, &name)
-                .await
-                .map_err(|_| "Could not load pull requests from GitHub.".to_owned());
-            RepositoryPullRequests { name, requests }
+            let mut requests = BTreeMap::new();
+            let mut load_failed = false;
+            for head in scope.heads {
+                match branch_pull_requests(&client, &authorization, &name, &head).await {
+                    Ok(items) => requests.extend(items.into_iter().map(|pr| (pr.number, pr))),
+                    Err(_) => load_failed = true,
+                }
+            }
+            for number in scope.numbers {
+                if requests.contains_key(&number) {
+                    continue;
+                }
+                let result = async {
+                    let response = client
+                        .get(format!("{origin}/repos/{name}/pulls/{number}"))
+                        .header(reqwest::header::AUTHORIZATION, &authorization)
+                        .send()
+                        .await?
+                        .error_for_status()?;
+                    let pr = serde_json::from_slice::<PullRequest>(&response.bytes().await?)?;
+                    anyhow::ensure!(pr.number == number);
+                    Ok::<_, anyhow::Error>(pr)
+                }
+                .await;
+                match result {
+                    Ok(pr) => {
+                        requests.insert(number, pr);
+                    }
+                    Err(_) => load_failed = true,
+                }
+            }
+            RepositoryPullRequests {
+                name,
+                requests: requests.into_values().rev().collect(),
+                load_failed,
+            }
         });
     }
     let mut results = Vec::new();
     while let Some(result) = jobs.join_next().await {
-        results.push(result?);
+        let repo = result?;
+        if repo.load_failed || !repo.requests.is_empty() {
+            results.push(repo);
+        }
     }
     results.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     Ok(results)
@@ -165,13 +262,17 @@ impl Desktop {
         let Some(id) = id else { return };
         let executor = self.executor.clone();
         let background = cx.background_executor().clone();
+        let runtime = self.runtime.clone();
         self.overview.task = Some(cx.spawn(async move |view, cx| {
+            let mut history_sequence = None;
+            let mut references = Vec::new();
             loop {
-                let Ok(Some((checkouts, repository_roots))) = view.update(cx, |view, cx| {
+                let Ok(Some((checkouts, sequence))) = view.update(cx, |view, cx| {
                     if view.overview.thread.as_ref() != Some(&id) {
                         return None;
                     }
                     let workspace = view.workspaces.get(&id)?;
+                    let thread = view.current.as_ref().filter(|thread| thread.id == id)?;
                     let mut checkouts = workspace
                         .changes
                         .read(cx)
@@ -179,16 +280,28 @@ impl Desktop {
                         .collect::<Vec<_>>();
                     checkouts.sort_unstable();
                     checkouts.dedup();
-                    let mut repository_roots = checkouts.clone();
-                    if let Some(project) = view.overview_project(&id, cx) {
-                        repository_roots.extend(project.repositories.iter().cloned());
-                    }
-                    Some((checkouts, repository_roots))
+                    Some((checkouts, thread.history.sequence))
                 }) else {
                     break;
                 };
-                let (branches, repositories) = background
+                let refresh_history =
+                    (history_sequence != Some(sequence)).then(|| (runtime.clone(), id.clone()));
+                let (branches, github_branches, new_references) = background
                     .spawn(async move {
+                        let github_branches = checkouts
+                            .iter()
+                            .filter_map(|root| {
+                                let branch = git::github_branch(root).ok()?;
+                                let default = branch.cached_default_branch(root);
+                                let base = branch.configured_pr_base(root).ok().flatten();
+                                Some(match base.as_deref().or(default.as_deref()) {
+                                    Some(base) => {
+                                        branch.pr_head(default.as_deref().unwrap_or(base), base)
+                                    }
+                                    None => branch,
+                                })
+                            })
+                            .collect();
                         let branches = checkouts
                             .into_iter()
                             .filter_map(|root| {
@@ -203,10 +316,10 @@ impl Desktop {
                                 Some((root, branch))
                             })
                             .collect::<Vec<_>>();
-                        let repositories = pull_requests::github_repositories(&repository_roots)
-                            .map(|(_, repository)| repository)
-                            .collect::<Vec<_>>();
-                        (branches, repositories)
+                        let references = refresh_history.and_then(|(runtime, thread)| {
+                            conversation_references(&runtime, &thread).ok()
+                        });
+                        (branches, github_branches, references)
                     })
                     .await;
                 if view
@@ -220,8 +333,13 @@ impl Desktop {
                 {
                     break;
                 }
-                let job =
-                    pull_requests::AbortOnDrop(executor.spawn(load_pull_requests(repositories)));
+                if let Some(new_references) = new_references {
+                    references = new_references;
+                    history_sequence = Some(sequence);
+                }
+                let job = pull_requests::AbortOnDrop(
+                    executor.spawn(load_pull_requests(github_branches, references.clone())),
+                );
                 let result = job
                     .result()
                     .await
@@ -300,7 +418,12 @@ impl Desktop {
             .w_full()
             .flex_shrink_0()
             .gap_2()
-            .child(heading(name).min_w_0().truncate())
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(heading(name).flex_1().min_w_0().truncate())
+                    .child(self.workspace_launcher(cx)),
+            )
             .child(details);
         let mut processes = Vec::new();
         if let Some(status) = thread
@@ -338,7 +461,9 @@ impl Desktop {
             match self.overview.repositories.as_ref().filter(|_| current) {
                 None => hint("Loading pull requests…", cx),
                 Some(Err(error)) => hint(error.clone(), cx),
-                Some(Ok(repos)) if repos.is_empty() => hint("No GitHub repositories", cx),
+                Some(Ok(repos)) if repos.is_empty() => {
+                    hint("No pull requests for this conversation", cx)
+                }
                 Some(Ok(repos)) => {
                     v_flex()
                         .gap_2()
@@ -347,54 +472,50 @@ impl Desktop {
                                 v_flex()
                                     .gap_0p5()
                                     .child(hint(repo.name.clone(), cx).min_w_0())
-                                    .child(match &repo.requests {
-                                        Err(error) => hint(error.clone(), cx),
-                                        Ok(prs) if prs.is_empty() => hint("No pull requests", cx),
-                                        Ok(prs) => v_flex().children(prs.iter().map(|pr| {
-                                            let title = format!("#{} {}", pr.number, pr.title);
-                                            let url = pull_requests::Reference {
-                                                repository: repo.name.clone(),
-                                                number: pr.number,
-                                            }
-                                            .url();
-                                            control!(
-                                                title.clone(),
-                                                Button::new(("overview-pr", pr.number as usize))
-                                                    .ghost()
-                                                    .small()
-                                                    .compact()
-                                                    .w_full()
-                                                    .justify_start()
-                                                    .tooltip(format!(
-                                                        "{title} · {}",
-                                                        pr.state_label()
-                                                    ))
-                                                    .child(
-                                                        h_flex()
-                                                            .flex_1()
-                                                            .min_w_0()
-                                                            .gap_2()
-                                                            .justify_between()
-                                                            .child(
-                                                                label(title)
-                                                                    .flex_1()
-                                                                    .min_w_0()
-                                                                    .truncate()
-                                                            )
-                                                            .child(
-                                                                hint(
-                                                                    pr.state_label().to_owned(),
-                                                                    cx
-                                                                )
+                                    .when(repo.load_failed, |section| {
+                                        section.child(hint(
+                                            "Some pull requests could not be loaded.",
+                                            cx,
+                                        ))
+                                    })
+                                    .children(repo.requests.iter().map(|pr| {
+                                        let title = format!("#{} {}", pr.number, pr.title);
+                                        let url = pull_requests::Reference {
+                                            repository: repo.name.clone(),
+                                            number: pr.number,
+                                        }
+                                        .url();
+                                        control!(
+                                            title.clone(),
+                                            Button::new(("overview-pr", pr.number as usize))
+                                                .ghost()
+                                                .small()
+                                                .compact()
+                                                .w_full()
+                                                .justify_start()
+                                                .tooltip(format!("{title} · {}", pr.state_label()))
+                                                .child(
+                                                    h_flex()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .gap_2()
+                                                        .justify_between()
+                                                        .child(
+                                                            label(title)
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .truncate()
+                                                        )
+                                                        .child(
+                                                            hint(pr.state_label().to_owned(), cx)
                                                                 .flex_shrink_0()
-                                                            )
-                                                    )
-                                                    .on_click(move |_, _, cx| {
-                                                        pull_requests::open_link(&url, cx)
-                                                    })
-                                            )
-                                        })),
-                                    }),
+                                                        )
+                                                )
+                                                .on_click(move |_, _, cx| {
+                                                    pull_requests::open_link(&url, cx)
+                                                })
+                                        )
+                                    })),
                             )
                         }))
                 }
