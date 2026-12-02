@@ -470,6 +470,8 @@ impl RemoteProject {
             id,
             text,
             ResponseRenderContext {
+                pull_requests: None,
+                pull_request_repositories: &[],
                 run,
                 checkout: None,
                 desktop: None,

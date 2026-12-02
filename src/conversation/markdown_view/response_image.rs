@@ -86,8 +86,35 @@ impl Source {
     }
 }
 
+pub(in crate::conversation) async fn load_github_avatar(value: String) -> Option<Arc<RenderImage>> {
+    let url = Url::parse(&value).ok()?;
+    if url.scheme() != "https"
+        || url.host_str() != Some("avatars.githubusercontent.com")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
+        return None;
+    }
+    let bytes = download_with_redirects(&url, reqwest::redirect::Policy::none())
+        .await
+        .ok()?;
+    tokio::task::spawn_blocking(move || decode(&bytes).ok())
+        .await
+        .ok()
+        .flatten()
+}
+
 async fn download(url: &Url) -> Result<Vec<u8>> {
+    download_with_redirects(url, reqwest::redirect::Policy::default()).await
+}
+
+async fn download_with_redirects(
+    url: &Url,
+    redirect: reqwest::redirect::Policy,
+) -> Result<Vec<u8>> {
     let client = reqwest::Client::builder()
+        .redirect(redirect)
         .timeout(Duration::from_secs(15))
         .build()?;
     let mut response = client.get(url.clone()).send().await?.error_for_status()?;

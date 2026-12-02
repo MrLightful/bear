@@ -45,6 +45,19 @@ os.execvp("git", ["git", "receive-pack", str(Path(__file__).with_name("remote.gi
 
 
 def github_response(fixture, query, variables):
+    if query.lstrip().startswith("query PullRequestByNumber"):
+        assert variables["owner"] == "fixture" and variables["repo"] == "project"
+        number = variables["number"]
+        repository = {"nameWithOwner": "fixture/project", "pullRequest": None}
+        if number in (25, 26):
+            repository["pullRequest"] = {
+                "number": number, "url": f"https://github.com/fixture/project/pull/{number}",
+                "title": "Fixture merged reference" if number == 25 else "Assistant closed reference",
+                "state": "MERGED" if number == 25 else "CLOSED",
+                "createdAt": "2025-01-01T00:00:00Z",
+                "author": {"login": "fixture-user", "displayName": "Fixture Author", "avatarUrl": None},
+            }
+        return {"data": {"repository": repository}}
     if query.startswith("query PullRequestBase"):
         assert variables == {"owner": "fixture", "repo": "project"}
         return {"data": {"repository": {"defaultBranchRef": {"name": "main"}}}}
@@ -95,8 +108,9 @@ def github_response(fixture, query, variables):
         receipt = "mergeQueueEntry" if operation == "enqueuePullRequest" else "pullRequest"
         return {"data": {operation: {receipt: {"id": pr["id"]}}}}
     else:
-        if variables["head"] == "main":
-            assert variables == {"owner": "fixture", "repo": "project", "head": "main", "ref": "refs/heads/main"}
+        head = variables["head"]
+        if head == "main" or fixture.with_name("references-only").exists():
+            assert variables == {"owner": "fixture", "repo": "project", "head": head, "ref": f"refs/heads/{head}"}
             assert pr is None
             return {"data": {"repository": {"ref": None, "recent": {"nodes": []}}}}
         assert variables["head"] in ("review", "other-topic")
@@ -113,6 +127,16 @@ def github_response(fixture, query, variables):
 
 
 class GitHubHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        assert self.headers["Authorization"] == "Bearer fixture-token"
+        assert self.path == "/repos/fixture/project/pulls"
+        data = json.dumps([{"number": 12, "title": "Fixture open reference", "state": "open"}]).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_POST(self):
         assert self.headers["Authorization"] == "Bearer fixture-token"
         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -174,7 +198,7 @@ def github_api(fixture):
             thread.join()
 
 
-def check(binary, *, settlement_only=False):
+def check(binary, *, settlement_only=False, references_only=False):
     with (
         tempfile.TemporaryDirectory(prefix="huggler desktop PR ") as tmp,
         github_api(Path(tmp) / "pr.json") as origin,
@@ -241,6 +265,9 @@ def check(binary, *, settlement_only=False):
             "commits": {"nodes": [{"commit": {"statusCheckRollup": None}}]},
         }
 
+        if references_only:
+            check_references(binary, state, checkout, env, fixture)
+            return
         if settlement_only:
             pr["headRefOid"] = commit("Review settlement")
             git("branch", "other-topic")
@@ -445,6 +472,58 @@ def check(binary, *, settlement_only=False):
     print("Native PR actions passed with a local GitHub fixture and a scripted Codex peer")
 
 
+def check_references(binary, state, checkout, env, fixture):
+    fixture.with_name("references-only").touch()
+    fixture.write_text("null")
+    merged = "https://github.com/fixture/project/pull/25"
+    attachment = checkout / "unstaged.txt"
+    closed = "https://github.com/fixture/project/pull/26"
+    pasted = merged + "?tab=files#discussion_r1"
+    replied = closed + "?tab=files"
+    run_window(binary, state, [
+        *launch_thread(checkout, "PR references", current=True),
+        {"click": "Message"}, {"type": "#"}, {"see": "suggestion/#12 Fixture open reference"},
+        {"type": "99"}, {"see": "No matching pull requests"},
+        {"key": "cmd-a"}, {"type": "Inspect #25"}, {"see": "suggestion/#25 Fixture merged reference"},
+        {"key": "enter"}, {"see": "Remove #25"},
+        {"type": "please."}, {"click": "Send"},
+        {"see": f"pr-link/{merged}"}, {"see": f"pr-link/{closed}"},
+        {"absent": "pr-link/https://github.com/fixture/project/pull/98"},
+        {"hover": f"pr-link/{merged}"}, {"see": "pr-preview/fixture/project/25"},
+        {"see": "pr-preview-state/Merged"}, {"see": "pr-preview-author/Fixture Author (@fixture-user)"},
+        {"hover": "Message"}, {"absent": "pr-preview/fixture/project/25"},
+        {"click": f"pr-link/{merged}"}, {"opened_url": merged},
+        {"click": "Message"}, {"type": "Inspect pasted "},
+        {"clipboard_write": pasted}, {"key": "cmd-v"}, {"see": "Remove #25"},
+        {"click": "Send"}, {"see": f"pr-link/{pasted}"}, {"see": f"pr-link/{replied}"},
+        {"hover": f"pr-link/{pasted}"}, {"see": "pr-preview/fixture/project/25"},
+        {"click": f"pr-link/{pasted}"}, {"opened_url": pasted},
+        {"key": "cmd-n"}, {"click": "Choose project"},
+        {"next_file_selection": [str(checkout)]}, {"click": "Add project"},
+        {"click": "First message"}, {"type": "Attach proof for #fixture/project#25"},
+        {"see": "suggestion/#25 Fixture merged reference"}, {"key": "enter"},
+        {"see": "Remove #25"},
+        {"next_file_selection": [str(attachment)]}, {"click": "Attach files"},
+        {"see": "Remove unstaged.txt"}, {"click": "Send first message"},
+        {"see": "Codex/Received the PR and attachment."}, {"see": f"pr-link/{merged}"},
+        {"click": "thread/PR references"},
+    ], env)
+    run_window(binary, state, [
+        {"see": f"pr-link/{merged}"}, {"see": f"pr-link/{closed}"},
+        {"hover": f"pr-link/{closed}"}, {"see": "pr-preview/fixture/project/26"},
+        {"see": "pr-preview-state/Closed"},
+    ], env)
+    fixture.write_text(json.dumps("offline"))
+    run_window(binary, state, [
+        {"click": "Message"}, {"type": "#25"},
+        {"see": "Sign in with GitHub CLI to find pull requests"},
+        {"see": f"pr-link/{merged}"},
+        {"hover": f"pr-link/{merged}"}, {"see": "Pull request details unavailable"},
+        {"click": f"pr-link/{merged}"}, {"opened_url": merged},
+    ], env)
+    print("Inline PR picker, saved links, hover cards and offline fallback passed")
+
+
 def check_settlement(binary, state, checkout, env, fixture, pr):
     state.mkdir()
     preferences = state / "preferences.json"
@@ -492,4 +571,5 @@ def check_settlement(binary, state, checkout, env, fixture, pr):
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]).resolve(), settlement_only="--settlement-only" in sys.argv[2:])
+    check(Path(sys.argv[1]).resolve(), settlement_only="--settlement-only" in sys.argv[2:],
+          references_only="--references-only" in sys.argv[2:])

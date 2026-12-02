@@ -549,20 +549,32 @@ impl Checkout {
     }
 
     async fn client(&self, branch: &git::GitHubBranch) -> Result<RepositoryClient> {
+        self.repository_client(&format!("{}/{}", branch.owner, branch.repo))
+            .await
+    }
+
+    pub(crate) async fn repository_client(&self, repository: &str) -> Result<RepositoryClient> {
         let authorization = github_authorization().await?;
+        self.authenticated_repository_client(repository, &authorization)
+    }
+
+    pub(crate) fn authenticated_repository_client(
+        &self,
+        repository: &str,
+        authorization: &str,
+    ) -> Result<RepositoryClient> {
         let origin = github_api_origin();
-        let repository = format!("{}/{}", branch.owner, branch.repo);
         let binding = if let Some(thread) = &self.thread {
             self.runtime
-                .bind_thread_repository(thread, Driver::GitHub, &origin, &repository)?
+                .bind_thread_repository(thread, Driver::GitHub, &origin, repository)?
         } else {
             let project = self.runtime.open_project(&self.root)?;
             self.runtime
-                .bind_repository(&project.id, Driver::GitHub, &origin, &repository)?
+                .bind_repository(&project.id, Driver::GitHub, &origin, repository)?
         };
         Ok(self
             .runtime
-            .repository_client(&binding.project, &binding.id, Some(&authorization))?)
+            .repository_client(&binding.project, &binding.id, Some(authorization))?)
     }
 }
 
@@ -626,7 +638,7 @@ fn github_api_origin() -> String {
     "https://api.github.com".into()
 }
 
-async fn github_authorization() -> Result<String> {
+pub(crate) async fn github_authorization() -> Result<String> {
     let run = |executable: &Path| {
         let mut command = Command::new(executable);
         command

@@ -21,6 +21,7 @@ const LIMIT: usize = 6;
 enum Kind {
     Paths,
     Skills,
+    PullRequests,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -40,12 +41,33 @@ impl Trigger {
             .rev()
             .find(|(_, ch)| ch.is_whitespace())
             .map_or(0, |(ix, ch)| ix + ch.len_utf8());
-        let end = cursor
+        let mut end = cursor
             + text[cursor..]
                 .find(char::is_whitespace)
                 .unwrap_or(text.len() - cursor);
         let kind = match before.as_bytes().get(start) {
             Some(b'@') => Kind::Paths,
+            Some(b'#') => {
+                let token = &text[start + 1..end];
+                end = start
+                    + 1
+                    + token
+                        .bytes()
+                        .take_while(|byte| byte.is_ascii_alphanumeric() || b"-_./#".contains(byte))
+                        .count();
+                if cursor > end || text[end..].starts_with(char::is_alphanumeric) {
+                    return None;
+                }
+                end = start + 1 + text[start + 1..end].trim_end_matches('.').len();
+                if cursor > end {
+                    return None;
+                }
+                let query = &text[start + 1..end];
+                if !query.bytes().all(|byte| byte.is_ascii_digit()) && !query.contains('/') {
+                    return None;
+                }
+                Kind::PullRequests
+            }
             Some(b'/') if !text[start + 1..end].contains(['/', '\\']) => Kind::Skills,
             _ => return None,
         };
@@ -54,7 +76,11 @@ impl Trigger {
         if main_composer && !side_chat_commands && side_chat::command_prompt(text).is_some() {
             return None;
         }
-        let query = before[start + 1..].to_lowercase();
+        let query = if kind == Kind::PullRequests {
+            text[start + 1..end].to_lowercase()
+        } else {
+            before[start + 1..].to_lowercase()
+        };
         Some(Self {
             kind,
             start,
@@ -274,6 +300,11 @@ pub(super) fn composer_references(text: &str) -> Vec<ComposerReference> {
                     IconName::BookOpen,
                     provider_text,
                 )
+            } else if let Some(target) = destination.strip_prefix("bear-pr:") {
+                let Some(pr) = pull_requests::Reference::parse(target) else {
+                    continue;
+                };
+                (pr.marker(), pr.label(), IconName::GitHub, pr.markdown())
             } else {
                 continue;
             };
@@ -294,6 +325,20 @@ pub(super) fn composer_references(text: &str) -> Vec<ComposerReference> {
             });
         }
     }
+    for (range, label) in pull_requests::pasted_references(text) {
+        if references
+            .iter()
+            .all(|existing| existing.range.end <= range.start || existing.range.start >= range.end)
+        {
+            references.push(ComposerReference {
+                provider_text: text[range.clone()].to_owned(),
+                range,
+                label,
+                icon: IconName::GitHub,
+            });
+        }
+    }
+    references.sort_unstable_by_key(|reference| reference.range.start);
     references
 }
 
@@ -330,6 +375,7 @@ fn valid_skill_path(path: &str) -> bool {
     Path::new(path).is_absolute() && !path.contains(')') && !path.chars().any(char::is_control)
 }
 
+#[derive(Clone)]
 struct Choice {
     label: String,
     icon: IconName,
@@ -340,6 +386,7 @@ struct Choice {
 enum Catalog {
     Paths(Vec<PathMatch>),
     Skills(Vec<ProviderSkill>),
+    PullRequests(Vec<Choice>),
 }
 
 impl Catalog {
@@ -378,6 +425,7 @@ impl Catalog {
                     })
                     .collect()
             }
+            Self::PullRequests(choices) => choices.iter().take(LIMIT).cloned().collect(),
             Self::Skills(skills) => {
                 let query = query.strip_prefix("skill:").unwrap_or(query);
                 let mut matches = Vec::new();
@@ -450,6 +498,24 @@ struct Menu {
 }
 
 impl Menu {
+    fn load(
+        &mut self,
+        job: impl Future<Output = Option<Result<Catalog, &'static str>>> + 'static,
+        cx: &mut Context<Desktop>,
+    ) {
+        // Closing or replacing this menu cancels delivery to it.
+        self._load = Some(cx.spawn(async move |view, cx| {
+            let Some(result) = job.await else { return };
+            let _ = view.update(cx, |view, cx| {
+                if let Some(menu) = &mut view.suggestions.menu {
+                    menu.catalog = result;
+                    menu.filter();
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
     fn filter(&mut self) {
         let query = &self.trigger.query;
         self.choices.clear();
@@ -578,6 +644,7 @@ impl Desktop {
         if let Some(menu) = &mut self.suggestions.menu
             && menu.trigger.kind == trigger.kind
             && menu.trigger.start == trigger.start
+            && (trigger.kind != Kind::PullRequests || menu.trigger.query == trigger.query)
         {
             if menu.trigger != trigger {
                 menu.trigger = trigger;
@@ -594,12 +661,49 @@ impl Desktop {
             catalog: Err(match trigger.kind {
                 Kind::Paths => "Searching paths…",
                 Kind::Skills => "Loading skills…",
+                Kind::PullRequests => "Loading pull requests…",
             }),
             _load: None,
             trigger,
         };
         menu.filter();
-        if menu.trigger.kind == Kind::Paths && checkout.as_os_str().is_empty() {
+        if menu.trigger.kind == Kind::PullRequests {
+            let roots = if let Some(thread) = &self.current {
+                self.workspaces[&thread.id]
+                    .changes
+                    .read(cx)
+                    .repo_checkouts()
+                    .collect()
+            } else {
+                self.launch_project(cx)
+                    .map(|project| project.checkouts().cloned().collect())
+                    .unwrap_or_else(|| vec![checkout.clone()])
+            };
+            let context = self.picker_pr_checkout(checkout);
+            let query = menu.trigger.query.clone();
+            let job = self.executor.spawn(async move {
+                if !query.is_empty() {
+                    tokio::time::sleep(std::time::Duration::from_millis(180)).await;
+                }
+                pull_requests::choices(context, roots, &query)
+                    .await
+                    .map(|choices| {
+                        Catalog::PullRequests(
+                            choices
+                                .into_iter()
+                                .map(|(pr, title)| Choice {
+                                    label: format!("{} {}", pr.label(), title),
+                                    icon: IconName::GitHub,
+                                    detail: pr.repository.clone(),
+                                    replacement: pr.marker(),
+                                })
+                                .collect(),
+                        )
+                    })
+            });
+            let job = pull_requests::AbortOnDrop(job);
+            menu.load(async move { job.result().await.ok() }, cx);
+        } else if menu.trigger.kind == Kind::Paths && checkout.as_os_str().is_empty() {
             menu.catalog = Err("Choose a checkout to search paths");
         } else {
             let kind = menu.trigger.kind;
@@ -636,6 +740,7 @@ impl Desktop {
                             .map(Catalog::Paths)
                             .map_err(|_| "Could not read workspace paths")
                     }
+                    Kind::PullRequests => unreachable!("PR suggestions use the GitHub client"),
                     Kind::Skills => {
                         let cwd = if checkout.as_os_str().is_empty() {
                             state_dir
@@ -654,17 +759,7 @@ impl Desktop {
                     }
                 }
             });
-            // Closing or replacing the menu cancels delivery to the old menu.
-            menu._load = Some(cx.spawn(async move |view, cx| {
-                let result = job.await;
-                let _ = view.update(cx, |view, cx| {
-                    if let Some(menu) = &mut view.suggestions.menu {
-                        menu.catalog = result;
-                        menu.filter();
-                        cx.notify();
-                    }
-                });
-            }));
+            menu.load(async move { Some(job.await) }, cx);
         }
         self.suggestions.menu = Some(menu);
         cx.notify();
@@ -710,7 +805,15 @@ impl Desktop {
         }
         let menu = self.suggestions.menu.take().unwrap();
         input.update(cx, |input, cx| {
-            let range = menu.trigger.utf16_range(&input.value());
+            let text = input.value();
+            let range = menu.trigger.utf16_range(&text);
+            let replacement = if menu.trigger.kind == Kind::PullRequests
+                && (menu.trigger.end == text.len() || text[menu.trigger.end..].starts_with(' '))
+            {
+                format!("{replacement} ")
+            } else {
+                replacement
+            };
             input.replace_text_in_range(Some(range), &replacement, window, cx);
         });
         cx.stop_propagation();
@@ -940,6 +1043,7 @@ impl Desktop {
                 .unwrap_or(match menu.trigger.kind {
                     Kind::Paths => "No matching paths",
                     Kind::Skills => "No matching skills",
+                    Kind::PullRequests => "No matching pull requests",
                 });
             popup = popup.child(control!(status, hint(status, cx).px_2().py_1()));
         } else {
@@ -993,6 +1097,16 @@ impl Desktop {
                         )
                 ));
             }
+        }
+        if menu.trigger.kind == Kind::PullRequests
+            && !menu.trigger.query.is_empty()
+            && matches!(&menu.catalog, Ok(Catalog::PullRequests(choices)) if choices.len() > LIMIT)
+        {
+            popup = popup.child(
+                hint("Type #owner/repo#number to choose a repository", cx)
+                    .px_2()
+                    .py_1(),
+            );
         }
         field = field
             .capture_action(cx.listener(|view, _: &MoveUp, _, cx| view.move_suggestion(true, cx)))

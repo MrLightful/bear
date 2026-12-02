@@ -138,6 +138,12 @@ impl Changes {
         }
     }
 
+    pub(crate) fn repo_checkouts(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        self.repositories
+            .iter()
+            .map(|repository| self.root.join(&repository.folder))
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.mutation.is_some() {
             return;

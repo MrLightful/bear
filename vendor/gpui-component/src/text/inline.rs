@@ -11,9 +11,58 @@ use gpui::{
     Window, fill, point, px, quad,
 };
 
-use crate::{ActiveTheme, global_state::GlobalState, input::Selection, text::node::LinkMark};
+use crate::{
+    ActiveTheme, IconName, IconNamed, global_state::GlobalState, input::Selection,
+    text::node::LinkMark,
+};
 
-use super::LinkHandler;
+use super::{LinkHandler, LinkPreview};
+
+// Keep the icon and its label together while the paragraph wraps.
+use super::LINK_ICON_SPACE;
+type LinkRanges = Vec<(Range<usize>, LinkMark)>;
+type HighlightRanges = Vec<(Range<usize>, HighlightStyle)>;
+type LinkIcons = Vec<(usize, IconName)>;
+
+fn decorate_links(
+    text: &mut SharedString,
+    mut links: LinkRanges,
+    mut highlights: HighlightRanges,
+    preview: &LinkPreview,
+) -> (LinkRanges, HighlightRanges, LinkIcons) {
+    let mut icons = links
+        .iter()
+        .filter_map(|(range, link)| (preview.icon)(&link.url).map(|icon| (range.start, icon)))
+        .collect::<Vec<_>>();
+    if icons.is_empty() {
+        return (links, highlights, icons);
+    }
+    icons.sort_by_key(|(index, _)| *index);
+    icons.dedup_by_key(|(index, _)| *index);
+
+    let shift = |index: usize| {
+        index + icons.partition_point(|(start, _)| *start < index) * LINK_ICON_SPACE.len()
+    };
+    for (range, _) in &mut links {
+        *range = shift(range.start)..shift(range.end);
+    }
+    for (range, _) in &mut highlights {
+        *range = shift(range.start)..shift(range.end);
+    }
+
+    let mut decorated = String::new();
+    let mut end = 0;
+    for (index, _) in &mut icons {
+        let original = *index;
+        decorated.push_str(&text[end..original]);
+        *index = decorated.len();
+        decorated.push_str(LINK_ICON_SPACE);
+        end = original;
+    }
+    decorated.push_str(&text[end..]);
+    *text = decorated.into();
+    (links, highlights, icons)
+}
 
 // Size the padding with the surrounding text so it scales with the font.
 const CODE_PADDING: &str = "\u{202f}";
@@ -30,6 +79,8 @@ pub(super) struct Inline {
     highlights: Vec<(Range<usize>, HighlightStyle)>,
     styled_text: StyledText,
     on_link_click: Option<LinkHandler>,
+    link_preview: Option<LinkPreview>,
+    icons: Vec<(usize, IconName)>,
 
     state: Arc<Mutex<InlineState>>,
 }
@@ -37,9 +88,9 @@ pub(super) struct Inline {
 /// The inline text state, used RefCell to keep the selection state.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct InlineState {
-    hovered_index: Option<usize>,
     /// The text that actually rendering, matched with selection.
     pub(super) text: SharedString,
+    icon_spacers: Vec<usize>,
     pub(super) selection: Option<Selection>,
 }
 
@@ -47,6 +98,29 @@ impl InlineState {
     /// Save actually rendered text for selected text to use.
     pub(crate) fn set_text(&mut self, text: SharedString) {
         self.text = text;
+        self.icon_spacers.clear();
+    }
+
+    pub(super) fn append_selection(&self, text: &mut String) {
+        let Some(selection) = &self.selection else {
+            return;
+        };
+        let mut start = selection.start;
+        for &spacer in &self.icon_spacers {
+            if spacer >= selection.end {
+                break;
+            }
+            let spacer_end = spacer + LINK_ICON_SPACE.len();
+            if spacer_end > start {
+                if spacer > start {
+                    text.push_str(&self.text[start..spacer]);
+                }
+                start = spacer_end;
+            }
+        }
+        if start < selection.end {
+            text.push_str(&self.text[start..selection.end]);
+        }
     }
 }
 
@@ -57,8 +131,18 @@ impl Inline {
         links: Vec<(Range<usize>, LinkMark)>,
         highlights: Vec<(Range<usize>, HighlightStyle)>,
         on_link_click: Option<LinkHandler>,
+        link_preview: Option<LinkPreview>,
     ) -> Self {
-        let text = state.lock().unwrap().text.clone();
+        let mut state_guard = state.lock().unwrap();
+        let mut text = state_guard.text.clone();
+        let (links, highlights, icons) = if let Some(preview) = &link_preview {
+            decorate_links(&mut text, links, highlights, preview)
+        } else {
+            (links, highlights, Vec::new())
+        };
+        state_guard.set_text(text.clone());
+        state_guard.icon_spacers = icons.iter().map(|(index, _)| *index).collect();
+        drop(state_guard);
         Self {
             id: id.into(),
             links: Rc::new(links),
@@ -69,6 +153,8 @@ impl Inline {
             styled_text: StyledText::new(text),
             state,
             on_link_click,
+            link_preview,
+            icons,
         }
     }
 
@@ -411,8 +497,49 @@ impl Element for Inline {
         self.styled_text
             .prepaint(id, inspector_id, bounds, &mut (), window, cx);
 
-        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-        hitbox
+        let position = window.mouse_position();
+        let layout = self.styled_text.layout().clone();
+        if let Some(observe) = self
+            .link_preview
+            .as_ref()
+            .and_then(|preview| preview.on_layout)
+        {
+            for (range, link) in self.links.iter() {
+                if let (Some(start), Some(end)) = (
+                    layout.position_for_index(range.start),
+                    layout.position_for_index(range.end),
+                ) {
+                    let width = if end.y == start.y {
+                        end.x - start.x
+                    } else {
+                        window.line_height()
+                    };
+                    observe(
+                        &link.url,
+                        Bounds::new(start, gpui::size(width, window.line_height())),
+                        cx,
+                    );
+                }
+            }
+        }
+        if let Some(preview) = &self.link_preview
+            && bounds.contains(&position)
+            && window.content_mask().bounds.contains(&position)
+            && let Some(link) = Self::link_for_position(&layout, &self.links, position)
+            && let Some(view) = (preview.tooltip)(&link.url, window, cx)
+        {
+            let links = self.links.clone();
+            window.set_tooltip(gpui::AnyTooltip {
+                view,
+                mouse_position: position + point(px(0.), window.line_height()),
+                check_visible_and_update: Rc::new(move |_, window, _| {
+                    bounds.contains(&window.mouse_position())
+                        && Self::link_for_position(&layout, &links, window.mouse_position())
+                            .is_some_and(|hovered| hovered.url == link.url)
+                }),
+            });
+        }
+        window.insert_hitbox(bounds, HitboxBehavior::Normal)
     }
 
     fn paint(
@@ -433,6 +560,26 @@ impl Element for Inline {
         self.paint_code_backgrounds(&text_layout, window);
         self.styled_text
             .paint(global_id, None, bounds, &mut (), &mut (), window, cx);
+
+        let line_height = window.line_height();
+        for (index, icon) in &self.icons {
+            if let (Some(start), Some(end)) = (
+                text_layout.position_for_index(*index),
+                text_layout.position_for_index(*index + LINK_ICON_SPACE.len()),
+            ) {
+                let size = (end.x - start.x - px(2.)).min(line_height * 0.8);
+                if start.y == end.y && size > px(0.) {
+                    let origin = start + point(px(0.), (line_height - size) / 2.);
+                    let _ = window.paint_svg(
+                        Bounds::new(origin, gpui::size(size, size)),
+                        icon.clone().path(),
+                        Default::default(),
+                        cx.theme().link,
+                        cx,
+                    );
+                }
+            }
+        }
 
         // layout selections
         let (is_selectable, is_selection, selection) =
@@ -457,25 +604,31 @@ impl Element for Inline {
             Self::paint_selection(selection, &text_layout, &bounds, window, cx);
         }
 
-        // mouse move, update hovered link
-        window.on_mouse_event({
+        // Refresh when the pointer enters or leaves a link, including when it
+        // leaves the entire text element in one mouse event.
+        if self.link_preview.is_some() {
             let hitbox = hitbox.clone();
             let text_layout = text_layout.clone();
-            let mut hovered_index = state.hovered_index;
-            move |event: &MouseMoveEvent, phase, window, cx| {
-                if !phase.bubble() || !hitbox.is_hovered(window) {
+            let links = self.links.clone();
+            let mut hovered =
+                Self::link_for_position(&text_layout, &links, mouse_position).map(|link| link.url);
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if !phase.bubble() {
                     return;
                 }
-
-                let current = hovered_index;
-                let updated = text_layout.index_for_position(event.position).ok();
-                //  notify update when hovering over different links
-                if current != updated {
-                    hovered_index = updated;
+                let updated = hitbox
+                    .is_hovered(window)
+                    .then(|| {
+                        Self::link_for_position(&text_layout, &links, event.position)
+                            .map(|link| link.url)
+                    })
+                    .flatten();
+                if hovered != updated {
+                    hovered = updated;
                     cx.notify(current_view);
                 }
-            }
-        });
+            });
+        }
 
         if !is_selection {
             // click to open link
@@ -484,10 +637,12 @@ impl Element for Inline {
                 let text_layout = text_layout.clone();
 
                 let on_link_click = self.on_link_click.clone();
+                let hitbox = hitbox.clone();
                 move |event: &MouseUpEvent, phase, window, cx| {
                     if (on_link_click.is_some() && event.button != gpui::MouseButton::Left)
                         || !bounds.contains(&event.position)
                         || !phase.bubble()
+                        || !hitbox.is_hovered(window)
                     {
                         return;
                     }

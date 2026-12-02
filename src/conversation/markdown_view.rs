@@ -1,16 +1,18 @@
 mod mermaid;
 mod response_image;
+pub(super) use response_image::load_github_avatar;
 
 use super::{
     Desktop,
     document_tabs::{Document, open_workspace_file},
+    pull_requests,
     transcript::transcript_muted,
 };
 use anyhow::{Context as _, Result, ensure};
 use gpui::{prelude::*, *};
 use gpui_component::{
     ActiveTheme, Icon, IconName, h_flex,
-    text::{LinkHandler, TextView, TextViewStyle},
+    text::{LinkHandler, LinkPreview, TextView, TextViewStyle},
     v_flex,
 };
 use markdown::mdast::Node;
@@ -28,7 +30,22 @@ pub(crate) fn prose(
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
-    Markdown::parse(source.to_owned()).render_blocks(id, source, Some(&response), None, window, cx)
+    let mut markdown = Markdown::parse(source.to_owned());
+    if (source.contains('#') || source.contains("https://github.com/"))
+        && let Some(checkout) = &response.pull_requests
+        && let Some(root) = &markdown.root
+        && let Some(linked) = pull_requests::link_prose(
+            source,
+            root,
+            checkout,
+            response.pull_request_repositories,
+            response.executor,
+            cx,
+        )
+    {
+        markdown = Markdown::parse(linked);
+    }
+    markdown.render_blocks(id, source, Some(&response), None, window, cx)
 }
 
 pub(crate) fn contains_mermaid_fence(source: &str) -> bool {
@@ -47,6 +64,8 @@ pub(crate) fn contains_mermaid_fence(source: &str) -> bool {
 pub(crate) struct ResponseRenderContext<'a> {
     pub(crate) run: &'a huggler::RunId,
     pub(crate) checkout: Option<&'a Path>,
+    pub(crate) pull_requests: Option<crate::github::Checkout>,
+    pub(crate) pull_request_repositories: &'a [String],
     pub(crate) desktop: Option<WeakEntity<Desktop>>,
     pub(crate) executor: &'a tokio::runtime::Handle,
     pub(crate) scroll: &'a ScrollHandle,
@@ -114,6 +133,12 @@ impl Markdown {
             return body.child(raw.to_owned());
         };
         let on_link_click = response.and_then(workspace_link_handler);
+        let link_preview = response.and_then(|response| {
+            Some(pull_requests::link_preview(
+                response.pull_requests.clone()?,
+                response.executor.clone(),
+            ))
+        });
         let anchor = heading.and_then(|(fragment, scroll)| {
             Some((
                 heading_index(root, fragment)?,
@@ -128,6 +153,7 @@ impl Markdown {
             document,
             images: response,
             on_link_click: on_link_click.as_ref(),
+            link_preview: link_preview.as_ref(),
             root,
         };
         for (index, node) in root.children.iter().enumerate() {
@@ -187,6 +213,7 @@ struct MarkdownBlock<'a> {
     document: bool,
     images: Option<&'a ResponseRenderContext<'a>>,
     on_link_click: Option<&'a LinkHandler>,
+    link_preview: Option<&'a LinkPreview>,
     root: &'a markdown::mdast::Root,
 }
 
@@ -347,6 +374,7 @@ impl MarkdownBlock<'_> {
                 TextView::markdown(SharedString::from(id.to_owned()), source, window, cx)
                     .style(style)
                     .when_some(self.on_link_click.cloned(), TextView::on_link_click)
+                    .when_some(self.link_preview.cloned(), TextView::link_preview)
                     .selectable(true),
             )
     }
@@ -588,7 +616,7 @@ fn workspace_link_handler(response: &ResponseRenderContext<'_>) -> Option<LinkHa
     let checkout = response.checkout?.to_owned();
     Some(Arc::new(move |url, window, cx| {
         if web_url(url) {
-            cx.open_url(url);
+            pull_requests::open_link(url, cx);
             return;
         }
         let Some(path) = workspace_link_path(url) else {
