@@ -54,7 +54,7 @@ fn action_menu(
             let (view, root) = (view.clone(), root.clone());
             window.defer(cx, move |window, cx| {
                 let _ = view.update(cx, |view, cx| {
-                    view.open_settings(SettingsTarget::ProjectActions(root), window, cx);
+                    view.open_settings(SettingsTarget::ProjectDetails(root), window, cx);
                 });
             });
         }),
@@ -69,10 +69,16 @@ impl Desktop {
     ) -> Option<impl IntoElement> {
         let workspace = &self.workspaces[thread];
         let settings = self.settings.read(cx);
-        let project =
-            settings.workspace_project(&workspace.root, workspace.main_worktree.as_deref());
+        let project = settings
+            .thread_project(
+                thread,
+                Some((&workspace.root, workspace.main_worktree.as_deref())),
+            )
+            .or_else(|| {
+                settings.workspace_project(&workspace.root, workspace.main_worktree.as_deref())
+            });
         let root = project
-            .map(|project| &project.root)
+            .map(|project| &project.id)
             .or(workspace.main_worktree.as_ref())?;
         let actions = project
             .map(|project| project.actions.clone())

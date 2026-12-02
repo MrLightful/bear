@@ -8,6 +8,29 @@ pub(super) struct ConversationCheckout {
     pub(super) main_worktree: Option<PathBuf>,
 }
 
+pub(super) fn conversation_checkout(
+    runtime: &Huggler,
+    id: &ThreadId,
+    saved_checkouts: &[PathBuf],
+    archived_sources: &mut Option<HashMap<PathBuf, PathBuf>>,
+) -> huggler::Result<ConversationCheckout> {
+    let root = runtime.thread_checkout(id)?;
+    let main_worktree = if root.join(".git").is_file() {
+        git::main_worktree(&root).ok()
+    } else if !root.exists() && runtime.thread_checkout_is_archived(id).unwrap_or(false) {
+        archived_sources
+            .get_or_insert_with(|| archived_worktree_sources(runtime, saved_checkouts))
+            .get(&root)
+            .cloned()
+    } else {
+        None
+    };
+    Ok(ConversationCheckout {
+        root,
+        main_worktree,
+    })
+}
+
 // Git removes archived checkouts, but Huggler keeps their allocations.
 fn archived_worktree_sources(
     runtime: &Huggler,
@@ -264,7 +287,7 @@ impl Desktop {
         let mut archived_count = 0;
         let mut grouped: HashMap<Section, Vec<_>> = HashMap::new();
         for thread in &self.threads {
-            if side_chat::is_side_chat(&thread.id) {
+            if side_chat::is_side_chat(&thread.id) || self.project_is_archived(&thread.id, cx) {
                 continue;
             }
             archived_count += usize::from(thread.settled);
@@ -425,7 +448,7 @@ impl Desktop {
                     .read(cx)
                     .saved_projects()
                     .iter()
-                    .any(|project| project.icon.is_some()))
+                    .any(|project| project.legacy_checkout_membership))
         {
             return;
         }
@@ -461,26 +484,13 @@ impl Desktop {
             pending
                 .into_iter()
                 .map(|id| {
-                    let checkout = runtime.thread_checkout(&id).ok().map(|root| {
-                        let main_worktree = if root.join(".git").is_file() {
-                            git::main_worktree(&root).ok()
-                        } else if !root.exists()
-                            && runtime.thread_checkout_is_archived(&id).unwrap_or(false)
-                        {
-                            archived_sources
-                                .get_or_insert_with(|| {
-                                    archived_worktree_sources(&runtime, &saved_checkouts)
-                                })
-                                .get(&root)
-                                .cloned()
-                        } else {
-                            None
-                        };
-                        ConversationCheckout {
-                            root,
-                            main_worktree,
-                        }
-                    });
+                    let checkout = conversation_checkout(
+                        &runtime,
+                        &id,
+                        &saved_checkouts,
+                        &mut archived_sources,
+                    )
+                    .ok();
                     (id, checkout)
                 })
                 .collect::<Vec<_>>()
@@ -501,19 +511,7 @@ impl Desktop {
         thread: &ThreadId,
         cx: &'a App,
     ) -> Option<&'a crate::settings::projects::ProjectIcon> {
-        let settings = self.settings.read(cx);
-        let workspace = self.workspaces.get(thread);
-        let checkout = self.sidebar_checkouts.get(thread).and_then(Option::as_ref);
-        let root = workspace
-            .map(|workspace| &workspace.root)
-            .or_else(|| checkout.map(|checkout| &checkout.root))?;
-        let main_worktree = workspace
-            .and_then(|workspace| workspace.main_worktree.as_deref())
-            .or_else(|| checkout?.main_worktree.as_deref());
-        settings
-            .workspace_project(root, main_worktree)?
-            .icon
-            .as_ref()
+        self.conversation_project(thread, cx)?.icon.as_ref()
     }
 
     fn sidebar_row(

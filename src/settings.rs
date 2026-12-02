@@ -105,6 +105,8 @@ pub struct Preferences {
     pub(crate) machines: Vec<crate::machines::SavedMachine>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     worktree_projects: BTreeMap<PathBuf, PathBuf>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    thread_projects: BTreeMap<String, PathBuf>,
     pub automatic_worktree_cleanup: bool,
     pub auto_settle_merged_prs: bool,
 }
@@ -133,6 +135,7 @@ impl Default for Preferences {
             #[cfg(unix)]
             machines: Vec::new(),
             worktree_projects: BTreeMap::new(),
+            thread_projects: BTreeMap::new(),
             automatic_worktree_cleanup: false,
             auto_settle_merged_prs: true,
         }
@@ -206,6 +209,10 @@ impl Preferences {
 }
 
 pub enum SettingsEvent {
+    DeleteProject(PathBuf),
+    ProjectArchived(PathBuf),
+    NewProjectConversation(PathBuf),
+    OpenProjectConversation(huggler::ThreadId),
     Back,
     ProviderModels(ProviderInstanceId, bool),
     #[cfg(unix)]
@@ -216,10 +223,11 @@ pub enum SettingsEvent {
 
 pub(crate) enum SettingsTarget<'a> {
     Overview,
+    Projects,
+    NewProject,
     Provider(&'a ProviderInstanceId),
     ProviderMcp(&'a ProviderInstanceId),
-    #[cfg(target_os = "macos")]
-    ProjectActions(PathBuf),
+    ProjectDetails(PathBuf),
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -230,7 +238,7 @@ enum Page {
     Appearance,
     Providers,
     Projects,
-    ProjectActions,
+    ProjectDetails,
     #[cfg(unix)]
     Machines,
     Worktrees,
@@ -244,7 +252,7 @@ impl Page {
             Self::Appearance => "Appearance",
             Self::Providers => "Providers",
             Self::Projects => "Projects",
-            Self::ProjectActions => "Project actions",
+            Self::ProjectDetails => "Project details",
             Self::Worktrees => "Worktrees",
             #[cfg(unix)]
             Self::Machines => "Machines",
@@ -254,7 +262,7 @@ impl Page {
     fn parent(self) -> Option<Self> {
         match self {
             Self::Overview => None,
-            Self::ProjectActions => Some(Self::Projects),
+            Self::ProjectDetails => Some(Self::Projects),
             _ => Some(Self::Overview),
         }
     }
@@ -268,10 +276,12 @@ pub struct Settings {
     runtime: Arc<Huggler>,
     input: Entity<InputState>,
     providers: ProviderSettings,
+    project_name: Option<Entity<InputState>>,
     project_editor: Option<(PathBuf, Entity<InputState>)>,
-    action_project: PathBuf,
+    detail_project: PathBuf,
     action_editor: Option<project_actions::ActionEditor>,
     adding_project: bool,
+    show_archived_projects: bool,
     choosing_project_icon: bool,
     #[cfg(unix)]
     machines: machines::Fields,
@@ -288,6 +298,14 @@ pub struct Settings {
 impl EventEmitter<SettingsEvent> for Settings {}
 
 impl Settings {
+    pub(crate) fn showing_projects(&self) -> bool {
+        matches!(self.page, Page::Projects | Page::ProjectDetails)
+    }
+
+    pub(crate) fn detail_project_id(&self) -> Option<&Path> {
+        (self.page == Page::ProjectDetails).then_some(self.detail_project.as_path())
+    }
+
     pub(crate) fn preferences(&self) -> &Preferences {
         &self.prefs
     }
@@ -325,10 +343,12 @@ impl Settings {
             runtime,
             input,
             providers,
+            project_name: None,
             project_editor: None,
-            action_project: PathBuf::new(),
+            detail_project: PathBuf::new(),
             action_editor: None,
             adding_project: false,
+            show_archived_projects: false,
             choosing_project_icon: false,
             #[cfg(unix)]
             machines: machines::Fields::new(_executor, window, cx),
@@ -356,12 +376,16 @@ impl Settings {
                     return;
                 }
             }
+            SettingsTarget::Projects => self.show_page(Page::Projects, window, cx),
+            SettingsTarget::NewProject => {
+                self.show_page(Page::Projects, window, cx);
+                self.begin_project(window, cx);
+            }
             SettingsTarget::Provider(instance) => self.open_provider_settings(instance, window, cx),
             SettingsTarget::ProviderMcp(instance) => {
                 self.open_provider_mcp_settings(instance, window, cx);
             }
-            #[cfg(target_os = "macos")]
-            SettingsTarget::ProjectActions(root) => self.open_project_actions(root, window, cx),
+            SettingsTarget::ProjectDetails(root) => self.open_project_details(root, window, cx),
         }
         self.entry_page = self.page;
     }
@@ -370,6 +394,7 @@ impl Settings {
         if !self.save_provider_edits(cx) {
             return false;
         }
+        self.project_name = None;
         self.project_editor = None;
         self.action_editor = None;
         self.page = Page::Overview;
@@ -385,6 +410,7 @@ impl Settings {
         if page == Page::Worktrees {
             self.refresh_worktrees(cx);
         }
+        self.project_name = None;
         self.project_editor = None;
         self.action_editor = None;
         if page == Page::Providers {
@@ -785,6 +811,7 @@ impl Settings {
     pub(super) fn panel(
         &self,
         navigation_toggle: Div,
+        project_threads: Vec<(huggler::ThreadId, String)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -794,7 +821,7 @@ impl Settings {
             Page::Appearance => self.appearance(cx),
             Page::Providers => self.render_provider_panel(cx),
             Page::Projects => self.projects_panel(cx),
-            Page::ProjectActions => self.project_actions_panel(cx),
+            Page::ProjectDetails => self.project_details_panel(project_threads, cx),
             Page::Worktrees => self.worktrees_panel(cx),
             #[cfg(unix)]
             Page::Machines => self.machines_panel(cx),

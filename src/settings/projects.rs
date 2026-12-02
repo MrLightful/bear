@@ -65,15 +65,58 @@ impl<'de> Deserialize<'de> for ProjectIcon {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(from = "ProjectRecord")]
 pub(crate) struct SavedProject {
     pub name: String,
-    pub root: PathBuf,
+    pub id: PathBuf,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub archived: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) legacy_checkout_membership: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<ProjectIcon>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub repositories: Vec<PathBuf>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<ProjectAction>,
+}
+
+#[derive(Deserialize)]
+struct ProjectRecord {
+    name: String,
+    id: Option<PathBuf>,
+    root: Option<PathBuf>,
+    #[serde(default)]
+    archived: bool,
+    #[serde(default)]
+    legacy_checkout_membership: bool,
+    icon: Option<ProjectIcon>,
+    #[serde(default)]
+    repositories: Vec<PathBuf>,
+    #[serde(default)]
+    actions: Vec<ProjectAction>,
+}
+
+impl From<ProjectRecord> for SavedProject {
+    fn from(mut record: ProjectRecord) -> Self {
+        if let Some(root) = &record.root {
+            record.repositories.insert(0, root.clone());
+        }
+        let legacy_checkout_membership = record.legacy_checkout_membership || record.root.is_some();
+        Self {
+            name: record.name,
+            id: record.id.or(record.root).unwrap_or_else(new_project_id),
+            archived: record.archived,
+            legacy_checkout_membership,
+            icon: record.icon,
+            repositories: record.repositories,
+            actions: record.actions,
+        }
+    }
+}
+
+fn new_project_id() -> PathBuf {
+    uuid::Uuid::new_v4().to_string().into()
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -91,15 +134,17 @@ impl SavedProject {
             .to_owned();
         Self {
             name,
-            root,
+            id: root.clone(),
+            archived: false,
+            legacy_checkout_membership: false,
             icon: None,
-            repositories: Vec::new(),
+            repositories: vec![root],
             actions: Vec::new(),
         }
     }
 
     pub(crate) fn checkouts(&self) -> impl Iterator<Item = &PathBuf> {
-        std::iter::once(&self.root).chain(&self.repositories)
+        self.repositories.iter()
     }
 }
 
@@ -154,6 +199,65 @@ impl Settings {
         &self.prefs.projects
     }
 
+    pub(crate) fn project(&self, id: &Path) -> Option<&SavedProject> {
+        self.prefs.projects.iter().find(|project| project.id == id)
+    }
+
+    pub(crate) fn thread_project(
+        &self,
+        thread: &huggler::ThreadId,
+        checkout: Option<(&Path, Option<&Path>)>,
+    ) -> Option<&SavedProject> {
+        if let Some(id) = self.prefs.thread_projects.get(&thread.0) {
+            return self.project(id);
+        }
+        let (root, main) = checkout?;
+        self.workspace_project(root, main)
+            .filter(|project| project.legacy_checkout_membership)
+    }
+
+    pub(crate) fn assign_thread_project(
+        &mut self,
+        thread: &huggler::ThreadId,
+        id: &Path,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        ensure!(
+            self.project(id).is_some_and(|project| !project.archived),
+            "Restore this project before starting a conversation."
+        );
+        let mut prefs = self.prefs.clone();
+        prefs
+            .thread_projects
+            .insert(thread.0.clone(), id.to_owned());
+        self.persist_projects(prefs, cx)
+    }
+
+    pub(crate) fn freeze_project_membership(
+        &mut self,
+        membership: Vec<(String, PathBuf)>,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let mut prefs = self.prefs.clone();
+        for (thread, project) in membership {
+            prefs.thread_projects.entry(thread).or_insert(project);
+        }
+        for project in &mut prefs.projects {
+            project.legacy_checkout_membership = false;
+        }
+        self.persist_projects(prefs, cx)
+    }
+
+    pub(crate) fn clear_thread_project(
+        &mut self,
+        thread: &huggler::ThreadId,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let mut prefs = self.prefs.clone();
+        prefs.thread_projects.remove(&thread.0);
+        self.persist_projects(prefs, cx)
+    }
+
     pub(crate) fn saved_checkout_project(&self, checkout: &Path) -> Option<&SavedProject> {
         self.prefs
             .projects
@@ -162,8 +266,11 @@ impl Settings {
     }
 
     pub(crate) fn checkout_project(&self, checkout: &Path) -> Option<&SavedProject> {
-        self.saved_checkout_project(checkout)
-            .or_else(|| self.saved_checkout_project(self.prefs.worktree_projects.get(checkout)?))
+        self.saved_checkout_project(checkout).or_else(|| {
+            let source = self.prefs.worktree_projects.get(checkout)?;
+            self.project(source)
+                .or_else(|| self.saved_checkout_project(source))
+        })
     }
 
     pub(crate) fn workspace_project(
@@ -186,30 +293,6 @@ impl Settings {
         self.persist_projects(prefs, cx)
     }
 
-    pub(crate) fn save_project(
-        &mut self,
-        checkouts: &[PathBuf],
-        cx: &mut Context<Self>,
-    ) -> Result<()> {
-        let Some((root, repositories)) = checkouts.split_first() else {
-            return Ok(());
-        };
-        // The native picker controls selection order. Reuse an existing
-        // project regardless of which of its checkouts was returned first.
-        let owner = checkouts
-            .iter()
-            .find_map(|path| self.saved_checkout_project(path))
-            .map(|project| project.root.clone());
-        if let Some(owner) = owner {
-            return self.attach_repositories(&owner, checkouts, cx);
-        }
-        let mut prefs = self.prefs.clone();
-        let mut project = SavedProject::new(root.clone());
-        project.repositories = repositories.to_vec();
-        prefs.projects.push(project);
-        self.persist_projects(prefs, cx)
-    }
-
     fn attach_repositories(
         &mut self,
         root: &Path,
@@ -220,8 +303,12 @@ impl Settings {
         let project = prefs
             .projects
             .iter_mut()
-            .find(|project| project.root == root)
+            .find(|project| project.id == root)
             .context("This project was removed. Add it again to attach repositories.")?;
+        ensure!(
+            !project.legacy_checkout_membership,
+            "Resolve the project migration error and restart Bear before changing repositories."
+        );
         let previous_count = project.repositories.len();
         for path in repositories {
             if project.checkouts().any(|checkout| checkout == path) {
@@ -247,7 +334,7 @@ impl Settings {
             a.name
                 .to_lowercase()
                 .cmp(&b.name.to_lowercase())
-                .then(a.root.cmp(&b.root))
+                .then(a.id.cmp(&b.id))
         });
         if self.persist(prefs, cx) {
             Ok(())
@@ -261,7 +348,7 @@ impl Settings {
 
     fn choose_repositories(
         &mut self,
-        project: Option<PathBuf>,
+        project: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -280,11 +367,7 @@ impl Settings {
                         if paths.is_empty() {
                             return Ok(());
                         }
-                        if let Some(root) = project {
-                            view.attach_repositories(&root, &paths, cx)
-                        } else {
-                            view.save_project(&paths, cx)
-                        }
+                        view.attach_repositories(&project, &paths, cx)
                     })
                     .err()
                     .map(|error| format!("{error:#}"));
@@ -305,7 +388,7 @@ impl Settings {
         let project = prefs
             .projects
             .iter_mut()
-            .find(|project| project.root == root)
+            .find(|project| project.id == root)
             .context("This project was removed. Add it again to set an icon.")?;
         project.icon = icon;
         self.persist_projects(prefs, cx)
@@ -367,7 +450,7 @@ impl Settings {
         if let Some(project) = prefs
             .projects
             .iter_mut()
-            .find(|project| project.root == *root)
+            .find(|project| project.id == *root)
         {
             project.name = name.to_owned();
             if self.persist_projects(prefs, cx).is_ok() {
@@ -376,51 +459,329 @@ impl Settings {
         }
     }
 
+    pub(super) fn begin_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
+        cx.subscribe_in(&input, window, |view, _, event, window, cx| match event {
+            InputEvent::Change => cx.notify(),
+            InputEvent::PressEnter { .. } => view.create_project(window, cx),
+            _ => (),
+        })
+        .detach();
+        input.focus_handle(cx).focus(window);
+        self.project_name = Some(input);
+        cx.notify();
+    }
+
+    fn create_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(input) = &self.project_name else {
+            return;
+        };
+        let name = input.read(cx).value();
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        let id = new_project_id();
+        let mut prefs = self.prefs.clone();
+        prefs.projects.push(SavedProject {
+            id: id.clone(),
+            name: name.to_owned(),
+            archived: false,
+            legacy_checkout_membership: false,
+            icon: None,
+            repositories: Vec::new(),
+            actions: Vec::new(),
+        });
+        if self.persist_projects(prefs, cx).is_ok() {
+            self.open_project_details(id, window, cx);
+        }
+    }
+
     pub(super) fn projects_panel(&self, cx: &Context<Self>) -> Div {
-        let add_project = Button::new("add-project")
-            .small()
-            .icon(IconName::Plus)
-            .label(if self.adding_project {
-                "Opening picker…"
-            } else {
-                "Add project"
-            })
-            .disabled(self.adding_project)
-            .on_click(
-                cx.listener(|view, _, window, cx| view.choose_repositories(None, window, cx)),
-            );
-        v_flex()
-            .gap_3()
-            .child(
+        let mut panel = v_flex().gap_3();
+        if let Some(input) = &self.project_name {
+            panel = panel.child(crate::ui::field("Project name", input)).child(
                 h_flex()
                     .justify_end()
-                    .child(control!("Add project", add_project)),
-            )
-            .when(self.prefs.projects.is_empty(), |panel| {
-                panel.child(hint("Choose one or more Git checkouts for a project.", cx))
-            })
-            .when(!self.prefs.projects.is_empty(), |panel| {
-                panel.child(
-                    v_flex()
-                        .rounded_lg()
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .bg(cx.theme().sidebar)
-                        .children(self.prefs.projects.iter().enumerate().map(
-                            |(index, project)| {
-                                v_flex()
-                                    .when(index > 0, |row| {
-                                        row.border_t_1().border_color(cx.theme().border)
+                    .gap_2()
+                    .child(
+                        Button::new("cancel-project")
+                            .small()
+                            .ghost()
+                            .label("Cancel")
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.project_name = None;
+                                view.focus.focus(window);
+                                cx.notify();
+                            })),
+                    )
+                    .child(control!(
+                        "Create project",
+                        Button::new("create-project")
+                            .small()
+                            .primary()
+                            .label("Create project")
+                            .disabled(input.read(cx).value().trim().is_empty())
+                            .on_click(
+                                cx.listener(|view, _, window, cx| view.create_project(window, cx)),
+                            ),
+                    )),
+            );
+        } else {
+            panel = panel.child(h_flex().justify_end().child(control!("Add project",
+                Button::new("add-project").small().icon(IconName::Plus).label("Add project")
+                    .on_click(cx.listener(|view, _, window, cx| view.begin_project(window, cx)))
+            )));
+        }
+        for archived in [false, true] {
+            let projects = self
+                .prefs
+                .projects
+                .iter()
+                .filter(|project| project.archived == archived);
+            if archived && projects.clone().next().is_some() {
+                panel = panel.child(control!(
+                    "Archived projects",
+                    Button::new("toggle-archived-projects")
+                        .small()
+                        .ghost()
+                        .justify_start()
+                        .icon(if self.show_archived_projects {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .label("Archived projects")
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.show_archived_projects = !view.show_archived_projects;
+                            cx.notify();
+                        })),
+                ));
+                if !self.show_archived_projects {
+                    continue;
+                }
+            }
+            if projects.clone().next().is_none() {
+                continue;
+            }
+            let rows = projects.enumerate().map(|(index, project)| {
+                let id = project.id.clone();
+                v_flex()
+                    .when(index > 0, |row| {
+                        row.border_t_1().border_color(cx.theme().border)
+                    })
+                    .child(control!(
+                        format!("Project details/{}", project.name),
+                        Button::new(SharedString::from(id.to_string_lossy().into_owned()))
+                            .ghost()
+                            .w_full()
+                            .justify_start()
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .w_full()
+                                    .children(project.icon.iter().map(|icon| icon.render(px(20.))))
+                                    .when(project.icon.is_none(), |row| {
+                                        row.child(Icon::new(IconName::Folder).small())
                                     })
-                                    .child(self.project_row(project, cx))
+                                    .child(
+                                        label(project.name.clone()).flex_1().min_w_0().truncate()
+                                    )
+                                    .child(Icon::new(IconName::ChevronRight).small()),
+                            )
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.open_project_details(id.clone(), window, cx);
+                            }))
+                    ))
+            });
+            panel = panel.child(
+                v_flex()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().sidebar)
+                    .children(rows),
+            );
+        }
+        panel
+    }
+
+    pub(super) fn project_details_panel(
+        &self,
+        threads: Vec<(huggler::ThreadId, String)>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let project = self.project(&self.detail_project);
+        v_flex()
+            .gap_5()
+            .when_some(project, |panel, project| {
+                panel.child(self.project_identity(project, cx))
+            })
+            .when(project.is_none(), |panel| {
+                panel.child(heading(
+                    self.detail_project
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                ))
+            })
+            .when_some(
+                project.filter(|project| !project.archived),
+                |panel, project| {
+                    let id = project.id.clone();
+                    panel.child(
+                        v_flex()
+                            .gap_2()
+                            .child(
+                                h_flex()
+                                    .justify_between()
+                                    .gap_2()
+                                    .flex_wrap()
+                                    .child(heading("Conversations"))
+                                    .child(control!(
+                                        "New conversation",
+                                        Button::new("new-project-conversation")
+                                            .small()
+                                            .icon(IconName::Plus)
+                                            .label("New conversation")
+                                            .on_click(cx.listener(move |_, _, _, cx| {
+                                                cx.emit(SettingsEvent::NewProjectConversation(
+                                                    id.clone(),
+                                                ));
+                                            })),
+                                    )),
+                            )
+                            .when(threads.is_empty(), |section| {
+                                section.child(hint("No conversations yet.", cx))
+                            })
+                            .children(threads.into_iter().map(|(id, name)| {
+                                control!(
+                                    format!("Project conversation/{name}"),
+                                    Button::new(SharedString::from(id.0.clone()))
+                                        .small()
+                                        .ghost()
+                                        .w_full()
+                                        .justify_start()
+                                        .child(div().min_w_0().truncate().child(name))
+                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                            cx.emit(SettingsEvent::OpenProjectConversation(
+                                                id.clone(),
+                                            ));
+                                        }))
+                                )
+                            })),
+                    )
+                },
+            )
+            .when_some(project, |panel, project| {
+                panel.child(self.project_repositories(project, cx))
+            })
+            .child(self.project_actions_panel(cx))
+            .when_some(project, |panel, project| {
+                let id = project.id.clone();
+                panel.child(
+                    h_flex()
+                        .gap_2()
+                        .flex_wrap()
+                        .child(control!(
+                            if project.archived {
+                                "Restore project"
+                            } else {
+                                "Archive project"
                             },
+                            Button::new("archive-project")
+                                .small()
+                                .label(if project.archived {
+                                    "Restore project"
+                                } else {
+                                    "Archive project"
+                                })
+                                .on_click(cx.listener({
+                                    let id = id.clone();
+                                    move |view, _, window, cx| {
+                                        let mut prefs = view.prefs.clone();
+                                        if let Some(project) =
+                                            prefs.projects.iter_mut().find(|p| p.id == id)
+                                        {
+                                            project.archived = !project.archived;
+                                            let archived = project.archived;
+                                            if view.persist_projects(prefs, cx).is_ok() && archived
+                                            {
+                                                view.show_page(Page::Projects, window, cx);
+                                                cx.emit(SettingsEvent::ProjectArchived(id.clone()));
+                                            }
+                                        }
+                                    }
+                                })),
+                        ))
+                        .child(control!(
+                            "Delete project",
+                            Button::new("delete-project")
+                                .small()
+                                .danger()
+                                .label("Delete project")
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    view.confirm_project_deletion(id.clone(), window, cx);
+                                })),
                         )),
                 )
             })
     }
 
-    fn project_row(&self, project: &SavedProject, cx: &Context<Self>) -> impl IntoElement {
-        let root = project.root.clone();
+    fn confirm_project_deletion(
+        &mut self,
+        id: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(project) = self.project(&id) else {
+            return;
+        };
+        #[cfg(all(feature = "qualification", target_os = "macos"))]
+        let scripted = crate::qualification::take_prompt_answer(cx);
+        #[cfg(not(all(feature = "qualification", target_os = "macos")))]
+        let scripted: Option<usize> = None;
+        let prompt = scripted.is_none().then(|| window.prompt(
+            gpui::PromptLevel::Warning,
+            &format!("Delete {}?", project.name),
+            Some("This permanently deletes the project, its conversations, and its saved drafts. This also removes project-owned scratch files. Git checkouts and worktrees stay on disk."),
+            &["Cancel", "Delete project"], cx,
+        ));
+        cx.spawn(async move |view, cx| {
+            let answer = match prompt {
+                Some(prompt) => prompt.await.ok(),
+                None => scripted,
+            };
+            if answer == Some(1) {
+                let _ = view.update(cx, |_, cx| cx.emit(SettingsEvent::DeleteProject(id)));
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn finish_project_deletion(
+        &mut self,
+        id: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let mut prefs = self.prefs.clone();
+        prefs.projects.retain(|project| project.id != id);
+        prefs.thread_projects.retain(|_, project| project != id);
+        prefs.worktree_projects.retain(|_, project| project != id);
+        self.persist_projects(prefs, cx)?;
+        self.show_page(Page::Projects, window, cx);
+        Ok(())
+    }
+
+    pub(crate) fn project_error(&mut self, error: anyhow::Error, cx: &mut Context<Self>) {
+        self.error = Some(format!("{error:#}"));
+        cx.notify();
+    }
+
+    fn project_identity(&self, project: &SavedProject, cx: &Context<Self>) -> impl IntoElement {
+        let root = project.id.clone();
         let name = project.name.clone();
         let mut row = v_flex()
             .id(SharedString::from(root.to_string_lossy().into_owned()))
@@ -430,7 +791,7 @@ impl Settings {
         if let Some((_, input)) = self
             .project_editor
             .as_ref()
-            .filter(|(root, _)| *root == project.root)
+            .filter(|(root, _)| *root == project.id)
         {
             row = row.child(
                 h_flex()
@@ -468,7 +829,7 @@ impl Settings {
                     .gap_2()
                     .flex_wrap()
                     .children(project.icon.iter().map(|icon| icon.render(px(20.))))
-                    .child(label(name.clone()).flex_1().min_w_0().truncate())
+                    .child(heading(name.clone()).flex_1().min_w_0().truncate())
                     .child(control!(
                         format!("Upload icon/{name}"),
                         Button::new("upload-project-icon")
@@ -505,19 +866,6 @@ impl Settings {
                         ))
                     })
                     .child(control!(
-                        format!("Project actions/{name}"),
-                        Button::new("project-actions")
-                            .small()
-                            .ghost()
-                            .label("Actions")
-                            .on_click(cx.listener({
-                                let root = root.clone();
-                                move |view, _, window, cx| {
-                                    view.open_project_actions(root.clone(), window, cx);
-                                }
-                            }))
-                    ))
-                    .child(control!(
                         format!("Rename project/{name}"),
                         Button::new("rename-project")
                             .small()
@@ -537,28 +885,18 @@ impl Settings {
                                 view.project_editor = Some((root.clone(), input));
                                 cx.notify();
                             }))
-                    ))
-                    .child(control!(
-                        format!("Remove project/{}", project.name),
-                        Button::new("remove-project")
-                            .small()
-                            .ghost()
-                            .label("Remove")
-                            .tooltip("Remove from saved projects")
-                            .on_click(cx.listener({
-                                let root = project.root.clone();
-                                move |view, _, _, cx| {
-                                    let mut prefs = view.prefs.clone();
-                                    prefs.projects.retain(|project| project.root != root);
-                                    let _ = view.persist_projects(prefs, cx);
-                                }
-                            }))
                     )),
             );
         }
-        row.child(hint(project.root.display().to_string(), cx).truncate())
+        row
+    }
+
+    fn project_repositories(&self, project: &SavedProject, cx: &Context<Self>) -> Div {
+        v_flex()
+            .gap_1()
+            .child(heading("Repositories"))
             .children(project.repositories.iter().map(|path| {
-                let root = project.root.clone();
+                let root = project.id.clone();
                 let repository = path.clone();
                 h_flex()
                     .id(SharedString::from(path.to_string_lossy().into_owned()))
@@ -578,11 +916,13 @@ impl Settings {
                             .tooltip("Detach repository")
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 let mut prefs = view.prefs.clone();
-                                if let Some(project) = prefs
-                                    .projects
-                                    .iter_mut()
-                                    .find(|project| project.root == root)
+                                if let Some(project) =
+                                    prefs.projects.iter_mut().find(|project| project.id == root)
                                 {
+                                    if project.legacy_checkout_membership {
+                                        view.project_error(anyhow::anyhow!("Resolve the project migration error and restart Bear before changing repositories."), cx);
+                                        return;
+                                    }
                                     project.repositories.retain(|path| *path != repository);
                                     let _ = view.persist_projects(prefs, cx);
                                 }
@@ -598,11 +938,56 @@ impl Settings {
                     .label("Attach repositories")
                     .disabled(self.adding_project)
                     .on_click(cx.listener({
-                        let root = project.root.clone();
+                        let root = project.id.clone();
                         move |view, _, window, cx| {
-                            view.choose_repositories(Some(root.clone()), window, cx);
+                            view.choose_repositories(root.clone(), window, cx);
                         }
                     }))
             )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SavedProject;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn legacy_project_keeps_its_identity_and_primary_checkout() {
+        let legacy = serde_json::json!({
+            "name": "Atlas",
+            "root": "/atlas",
+            "repositories": ["/api"],
+            "actions": [{"name": "Test", "command": "cargo test"}],
+        });
+        let project: SavedProject = serde_json::from_value(legacy).unwrap();
+        assert_eq!(project.id, Path::new("/atlas"));
+        assert_eq!(
+            project.repositories,
+            [PathBuf::from("/atlas"), PathBuf::from("/api")]
+        );
+        assert!(project.legacy_checkout_membership);
+        assert!(!project.archived);
+        assert_eq!(project.actions[0].command, "cargo test");
+        let project: SavedProject =
+            serde_json::from_value(serde_json::to_value(project).unwrap()).unwrap();
+        assert_eq!(project.repositories.len(), 2);
+    }
+
+    #[test]
+    fn archived_group_round_trips_without_repositories() {
+        let project: SavedProject = serde_json::from_value(serde_json::json!({
+            "name": "Research",
+            "id": "research-id",
+            "archived": true,
+        }))
+        .unwrap();
+        assert!(project.archived);
+        assert!(!project.legacy_checkout_membership);
+        assert_eq!(project.checkouts().count(), 0);
+        let encoded = serde_json::to_value(project).unwrap();
+        assert_eq!(encoded["id"], "research-id");
+        assert_eq!(encoded["archived"], true);
+        assert!(encoded.get("repositories").is_none());
     }
 }

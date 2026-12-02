@@ -203,15 +203,15 @@ def check_projects(executable, root, env):
     env = dict(env, HUGGLER_CODEX=str(ROOT / "tests/fixtures/context-provider.py"))
     run_window(executable, state, [
         {"above": ["Choose project", "First message"]},
-        {"click": "Choose project"}, {"next_file_selection": [str(nested), str(api), str(first)]}, {"click": "Add project"},
-        {"see": "New worktree for each repository"}, {"click": "Choose project"}, {"see": "project/atlas"},
-        {"next_file_selection": [str(desktop), str(api)]}, {"click": "Add project"},
-        {"see": "New worktree for each repository"}, {"click": "Choose project"}, {"see": "project/atlas"},
-        {"next_file_selection": [str(second)]}, {"click": "Add project"},
-        {"click": "Choose project"}, {"see": "project/beacon "}, {"key": "escape"},
-        {"click": "Settings"}, {"click": "Projects"}, {"click": "Rename project/atlas"},
-        {"key": "cmd-a"}, {"type": "Atlas App"}, {"key": "enter"},
-        {"see": "Rename project/Atlas App"},
+        {"click": "Choose project"}, {"click": "Add project"},
+        {"click": "Project name"}, {"type": "atlas"}, {"click": "Create project"},
+        {"next_file_selection": [str(nested), str(api), str(first)]}, {"click": "Attach repositories/atlas"},
+        {"next_file_selection": [str(desktop), str(api)]}, {"click": "Attach repositories/atlas"},
+        {"click": "Rename project/atlas"}, {"key": "cmd-a"}, {"type": "Atlas App"}, {"key": "enter"},
+        {"click": "Back to Projects"}, {"click": "Add project"}, {"click": "Project name"},
+        {"type": "beacon"}, {"click": "Create project"},
+        {"next_file_selection": [str(second)]}, {"click": "Attach repositories/beacon"},
+        {"click": "Back to Projects"}, {"click": "Project details/Atlas App"},
         {"next_file_selection": [str(docs), str(second)]},
         {"click": "Attach repositories/Atlas App"},
         {"contains": "already belongs to beacon"},
@@ -221,16 +221,16 @@ def check_projects(executable, root, env):
         {"click": f"Detach repository/{docs}"}, {"absent": f"Detach repository/{docs}"},
     ], env)
     projects = json.loads((state / "preferences.json").read_text())["projects"]
-    assert projects == [
-        {"name": "Atlas App", "root": str(first), "repositories": [str(api), str(desktop)]},
-        {"name": "beacon ", "root": str(second)},
+    assert [(project["name"], project["repositories"]) for project in projects] == [
+        ("Atlas App", [str(first), str(api), str(desktop)]),
+        ("beacon", [str(second)]),
     ]
     assert docs.is_dir()
 
     run_window(executable, state, [
         {"resize": [640, 440]}, {"click": "Choose project"}, {"see": "project/Atlas App"},
-        {"type": "BEACON"}, {"absent": "project/Atlas App"}, {"see": "project/beacon "}, {"key": "enter"},
-        {"absent": "project/beacon "}, {"click": "First message"}, {"type": "Reuse Beacon"},
+        {"type": "BEACON"}, {"absent": "project/Atlas App"}, {"see": "project/beacon"}, {"key": "enter"},
+        {"absent": "project/beacon"}, {"click": "First message"}, {"type": "Reuse Beacon"},
         {"click": "Send first message"}, {"see": "Codex/reply Reuse Beacon"},
         {"key": "cmd-shift-n"}, {"click": "Choose project"}, {"type": "desktop"},
         {"click": "project/Atlas App"}, {"see": "New worktree for each repository"},
@@ -242,8 +242,6 @@ def check_projects(executable, root, env):
         {"see": "Choose workspace"}, {"click": "Choose workspace"}, {"click": "Current checkout"},
         {"click": "Conversation name"}, {"type": "Atlas checkout only"},
         {"click": "Open conversation"}, {"see": "Ready/Atlas checkout only/New conversation"},
-        {"click": "Settings"}, {"click": "Projects"}, {"click": "Remove project/Atlas App"},
-        {"absent": "Rename project/Atlas App"}, {"click": "Back to Settings"}, {"click": "Back to workspace"},
         {"key": "cmd-shift-n"}, {"next_file_selection": [str(local)]}, {"click": "Browse"},
         {"see": "Choose workspace"}, {"click": "Conversation name"}, {"type": "One-time checkout"},
         {"click": "Open conversation"}, {"see": "Ready/One-time checkout/New conversation"},
@@ -285,9 +283,62 @@ def check_projects(executable, root, env):
     assert (workspace / "api/tracked.txt").read_text() == "api"
     assert (workspace / "atlas/tracked.txt").read_text() == "atlas edited\n"
     assert first.is_dir()
-    assert json.loads((state / "preferences.json").read_text())["projects"] == [
-        {"name": "beacon ", "root": str(second)},
-    ]
+    lifecycle = root / "lifecycle"
+    run_window(executable, lifecycle, [
+        {"click": "Open projects"}, {"click": "Add project"}, {"click": "Project name"},
+        {"type": "Research"}, {"click": "Create project"}, {"click": "New conversation"},
+        {"click": "First message"}, {"type": "Scratch research"}, {"click": "Send first message"},
+        {"see": "Codex/reply Scratch research"},
+        {"click": "Open projects"}, {"click": "Project details/Research"}, {"click": "New conversation"},
+        {"click": "First message"}, {"type": "Pending research"}, {"click": "Save to Backlog"},
+        {"see": "Draft card/Pending research"},
+        {"click": "Open projects"}, {"click": "Project details/Research"}, {"see": "Project conversation/Scratch research"},
+        {"click": "Archive project"}, {"absent": "Project details/Research"},
+        {"absent": "thread/Scratch research"}, {"see": "Archived projects"},
+    ], env)
+    with sqlite3.connect(lifecycle / "huggler.sqlite3") as db:
+        assert db.execute("SELECT name FROM thread").fetchall() == [("Scratch research",)]
+        scratch = Path(db.execute("SELECT root FROM project WHERE id IN (SELECT project FROM thread)").fetchone()[0])
+    scratch_file = scratch / "research.txt"
+    scratch_file.write_text("Project-owned content")
+    project, = json.loads((lifecycle / "preferences.json").read_text())["projects"]
+    assert project["archived"] and "repositories" not in project
+    assert len(list((lifecycle / "backlog").glob("*.draft"))) == 1
+    run_window(executable, lifecycle, [
+        {"click": "Choose project"}, {"absent": "project/Research"}, {"key": "escape"},
+        {"click": "Backlog"}, {"absent": "Draft card/Pending research"},
+        {"click": "Open projects"}, {"click": "Archived projects"}, {"click": "Project details/Research"},
+        {"click": "Restore project"}, {"see": "thread/Scratch research"},
+        {"click": "Backlog"}, {"see": "Draft card/Pending research"},
+        {"click": "Open projects"}, {"click": "Project details/Research"},
+        {"next_prompt_answer": 0}, {"click": "Delete project"}, {"see": "thread/Scratch research"},
+        {"next_prompt_answer": 1}, {"click": "Delete project"},
+        {"absent": "Project details/Research"}, {"absent": "thread/Scratch research"},
+    ], env)
+    with sqlite3.connect(lifecycle / "huggler.sqlite3") as db:
+        assert db.execute("SELECT count(*) FROM thread").fetchone() == (0,)
+        assert db.execute("SELECT count(*) FROM message").fetchone() == (0,)
+    assert not list((lifecycle / "backlog").glob("*.draft"))
+    assert not scratch.exists()
+    preferences = json.loads((lifecycle / "preferences.json").read_text())
+    assert "projects" not in preferences and "threadProjects" not in preferences
+
+    legacy = root / "legacy-project"
+    run_window(executable, legacy, launch_thread(first, "Legacy conversation", current=True), env)
+    legacy_pref_file = legacy / "preferences.json"
+    legacy_preferences = json.loads(legacy_pref_file.read_text()) if legacy_pref_file.exists() else {}
+    legacy_preferences["projects"] = [{"name": "Legacy", "root": str(first), "archived": True}]
+    legacy_pref_file.write_text(json.dumps(legacy_preferences))
+    run_window(executable, legacy, [
+        {"see": "First message"}, {"absent": "thread/Legacy conversation"},
+        {"click": "Open projects"}, {"click": "Archived projects"}, {"click": "Project details/Legacy"},
+        {"click": "Restore project"}, {"click": f"Detach repository/{first}"},
+        {"absent": f"Detach repository/{first}"}, {"see": "Project conversation/Legacy conversation"},
+    ], env)
+    legacy_preferences = json.loads(legacy_pref_file.read_text())
+    legacy_project, = legacy_preferences["projects"]
+    assert "repositories" not in legacy_project and "legacy_checkout_membership" not in legacy_project
+    assert list(legacy_preferences["threadProjects"].values()) == [str(first)]
 
 
 def check_provider_setup(executable, root, env):

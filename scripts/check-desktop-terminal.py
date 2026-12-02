@@ -188,8 +188,8 @@ def check_project_actions(binary, root):
     alternate_alias.symlink_to(alternate, target_is_directory=True)
     run_window(binary, state, [
         {"click": "Settings"}, {"click": "Projects"},
-        {"next_file_selection": [str(alternate)]}, {"click": "Add project"},
-        {"click": "Project actions/alternate"},
+        {"click": "Add project"}, {"click": "Project name"}, {"type": "alternate"}, {"click": "Create project"},
+        {"next_file_selection": [str(alternate)]}, {"click": "Attach repositories/alternate"},
         *add_action("Alternate", "echo alternate > alternate.txt"),
         {"click": "Back to Projects"}, {"click": "Back to Settings"}, {"click": "Back to workspace"},
         *launch_thread(alternate_alias, "Alternate action worktree", branch="alternate-action-worktree"),

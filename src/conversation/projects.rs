@@ -14,14 +14,6 @@ pub(super) enum CheckoutSelection {
     Checkout(PathBuf),
 }
 
-impl CheckoutSelection {
-    pub fn path(&self) -> &PathBuf {
-        match self {
-            Self::Project(path) | Self::Checkout(path) => path,
-        }
-    }
-}
-
 pub(super) struct ProjectPicker {
     projects: Vec<SavedProject>,
     selected: Option<PathBuf>,
@@ -63,10 +55,10 @@ impl ListDelegate for ProjectPicker {
             .map(|path| path.display().to_string())
             .collect::<Vec<_>>()
             .join("\n");
-        let detail = if project.repositories.is_empty() {
-            project_path_label(&project.root)
-        } else {
-            format!("{} repositories", project.repositories.len() + 1)
+        let detail = match project.repositories.as_slice() {
+            [] => "No repositories".into(),
+            [root] => project_path_label(root),
+            paths => format!("{} repositories", paths.len()),
         };
         let row = h_flex()
             .id("project-row")
@@ -86,11 +78,13 @@ impl ListDelegate for ProjectPicker {
                 div()
                     .w_5()
                     .flex_shrink_0()
-                    .when(self.selected.as_ref() == Some(&project.root), |mark| {
+                    .when(self.selected.as_ref() == Some(&project.id), |mark| {
                         mark.child(Icon::new(IconName::Check).small())
                     }),
             )
-            .tooltip(move |window, cx| Tooltip::new(paths.clone()).build(window, cx));
+            .when(!paths.is_empty(), |row| {
+                row.tooltip(move |window, cx| Tooltip::new(paths.clone()).build(window, cx))
+            });
         Some(
             ListItem::new(ix.row)
                 .rounded_md()
@@ -145,7 +139,261 @@ impl ListDelegate for ProjectPicker {
     }
 }
 
+fn is_owned_scratch(scratch_root: &Path, root: &Path, thread: &ThreadId) -> bool {
+    let Ok(thread_id) = Uuid::parse_str(&thread.0) else {
+        return false;
+    };
+    let name = thread_id.to_string();
+    root.parent() == Some(scratch_root)
+        && root
+            .file_name()
+            .and_then(|file| file.to_str())
+            .is_some_and(|folder| {
+                folder == name
+                    || folder
+                        .strip_prefix(&name)
+                        .and_then(|suffix| suffix.strip_prefix('-'))
+                        .is_some_and(|suffix| Uuid::parse_str(suffix).is_ok())
+            })
+}
+
 impl Desktop {
+    pub(super) fn conversation_project<'a>(
+        &self,
+        thread: &ThreadId,
+        cx: &'a App,
+    ) -> Option<&'a SavedProject> {
+        let workspace = self.workspaces.get(thread);
+        let cached = self.sidebar_checkouts.get(thread).and_then(Option::as_ref);
+        let root = workspace
+            .map(|workspace| workspace.root.as_path())
+            .or_else(|| cached.map(|checkout| checkout.root.as_path()));
+        let main = workspace
+            .and_then(|workspace| workspace.main_worktree.as_deref())
+            .or_else(|| cached.and_then(|checkout| checkout.main_worktree.as_deref()));
+        let checkout = root.map(|root| (root, main));
+        self.settings.read(cx).thread_project(thread, checkout)
+    }
+
+    pub(super) fn migrate_project_membership(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        let checkouts: Vec<_> = self
+            .settings
+            .read(cx)
+            .saved_projects()
+            .iter()
+            .filter(|project| project.legacy_checkout_membership)
+            .flat_map(|project| project.checkouts().cloned())
+            .collect();
+        if checkouts.is_empty() {
+            return Ok(());
+        }
+        self.load_backlog()?;
+        let mut archived_sources = None;
+        let settings = self.settings.read(cx);
+        let mut membership = self.legacy_draft_membership(cx);
+        for thread in &self.threads {
+            if side_chat::is_side_chat(&thread.id) {
+                continue;
+            }
+            let checkout = sidebar::conversation_checkout(
+                &self.runtime,
+                &thread.id,
+                &checkouts,
+                &mut archived_sources,
+            )?;
+            if let Some(project) = settings.thread_project(
+                &thread.id,
+                Some((&checkout.root, checkout.main_worktree.as_deref())),
+            ) {
+                membership.push((thread.id.0.clone(), project.id.clone()));
+            }
+        }
+        self.settings.update(cx, |settings, cx| {
+            settings.freeze_project_membership(membership, cx)
+        })
+    }
+
+    pub(super) fn project_is_archived(&self, thread: &ThreadId, cx: &App) -> bool {
+        self.conversation_project(thread, cx)
+            .is_some_and(|project| project.archived)
+    }
+
+    pub(super) fn hide_archived_project(
+        &mut self,
+        id: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(&self.picked_checkout, Some(CheckoutSelection::Project(project)) if project == id)
+        {
+            self.choose_checkout(CheckoutSelection::Checkout(PathBuf::new()), window, cx);
+        }
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|current| self.project_is_archived(&current.id, cx))
+        {
+            self.clear_project_conversation();
+        }
+        cx.notify();
+    }
+
+    fn clear_project_conversation(&mut self) {
+        self.subscription = None;
+        self.side_chat_updates = None;
+        self.command_log = None;
+        self.pull_request_watch = None;
+        self.pull_request = None;
+        self.current = None;
+        let _ = fs::remove_file(&self.selection_file);
+    }
+
+    pub(super) fn delete_project(
+        &mut self,
+        id: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(error) = self.remove_project(id, window, cx) {
+            self.settings
+                .update(cx, |settings, cx| settings.project_error(error, cx));
+        }
+    }
+
+    fn remove_project(
+        &mut self,
+        id: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.launching.is_none()
+                && !self.project_launches.values().any(|project| project == id),
+            "Wait for the conversation to open before deleting the project."
+        );
+        self.load_backlog()?;
+        let settings = self.settings.read(cx);
+        let Some(project) = settings.project(id) else {
+            return Ok(());
+        };
+        let list = self.runtime.conversation_list()?;
+        anyhow::ensure!(
+            !project.legacy_checkout_membership,
+            "Restart Bear after resolving the project migration error before deleting this project."
+        );
+        let members: HashSet<_> = list
+            .threads
+            .iter()
+            .filter(|thread| {
+                settings
+                    .thread_project(&thread.id, None)
+                    .is_some_and(|owner| owner.id == id)
+            })
+            .map(|thread| thread.id.clone())
+            .collect();
+        let threads: Vec<_> = list
+            .threads
+            .iter()
+            .filter(|thread| {
+                members.contains(&thread.id)
+                    || side_chat::side_chat_parent(&thread.id)
+                        .is_some_and(|parent| members.contains(&ThreadId(parent.to_owned())))
+            })
+            .collect();
+        anyhow::ensure!(
+            threads.iter().all(|thread| {
+                thread.status.is_none_or(huggler::RunStatus::terminal)
+                    && !thread.active_children
+                    && !self.has_running_workspace_terminal(&thread.id, cx)
+            }),
+            "Stop active conversations and terminals before deleting this project."
+        );
+
+        let drafts = self.project_draft_ids(id, cx);
+        let state = self
+            .selection_file
+            .parent()
+            .expect("state directory")
+            .to_owned();
+        let scratch_root = self.scratch_root.canonicalize().ok();
+        let mut scratch = Vec::new();
+        if let Some(scratch_root) = &scratch_root {
+            let mut other_roots = HashSet::new();
+            for thread in &list.threads {
+                let root = self.runtime.thread_checkout(&thread.id)?;
+                if !threads.iter().any(|member| member.id == thread.id) {
+                    other_roots.insert(root);
+                } else if is_owned_scratch(scratch_root, &root, &thread.id)
+                    && launch_workspace::worktree_repositories(&state, &thread.id, &root)
+                        .is_none_or(|repositories| repositories.is_empty())
+                    && root.is_dir()
+                    && !root.join(".git").try_exists()?
+                    && !fs::read_dir(&root)?.any(|entry| {
+                        entry.map_or(true, |entry| {
+                            entry.path().is_dir()
+                                && entry.path().join(".git").try_exists().unwrap_or(true)
+                        })
+                    })
+                {
+                    scratch.push(root);
+                }
+            }
+            scratch.retain(|root| !other_roots.contains(root));
+        }
+        let mut pending = threads;
+        while !pending.is_empty() {
+            let count = pending.len();
+            let mut failure = None;
+            let mut blocked = Vec::new();
+            for thread in pending {
+                let thread_id = &thread.id;
+                if let Err(error) = self.runtime.delete_thread(thread_id) {
+                    failure = Some(error);
+                    blocked.push(thread);
+                    continue;
+                }
+                self.workspaces.remove(thread_id);
+                self.threads.retain(|thread| thread.id != *thread_id);
+                if self
+                    .current
+                    .as_ref()
+                    .is_some_and(|current| current.id == *thread_id)
+                {
+                    self.clear_project_conversation();
+                }
+                self.stash.set(thread_id, false)?;
+                archive::remove_thread_metadata(&state, thread_id)?;
+                launch_workspace::remove_thread_metadata(&state, thread_id)?;
+                crate::changes::clear_thread_approvals(&state, &thread_id.0)?;
+            }
+            if blocked.len() == count {
+                return Err(anyhow::anyhow!(
+                    "Could not delete every conversation. {}",
+                    failure.unwrap()
+                ));
+            }
+            pending = blocked;
+        }
+        for path in scratch {
+            match fs::remove_dir_all(path) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(error.into());
+                }
+                _ => {}
+            }
+        }
+        for draft in drafts {
+            self.remove_saved_draft(draft)?;
+        }
+        self.hide_archived_project(id, window, cx);
+        self.settings.update(cx, |settings, cx| {
+            settings.finish_project_deletion(id, window, cx)
+        })
+    }
+
     pub(super) fn resolve_main_worktree(&self, thread: ThreadId, cx: &mut Context<Self>) {
         let root = self.workspaces[&thread].root.clone();
         let lookup = cx.background_spawn(async move { git::main_worktree(&root).ok() });
@@ -161,18 +409,31 @@ impl Desktop {
         .detach();
     }
 
-    pub(super) fn workspace_project_name(&self, workspace: &Workspace, cx: &App) -> Option<String> {
+    pub(super) fn workspace_project_name(
+        &self,
+        thread: &ThreadId,
+        workspace: &Workspace,
+        cx: &App,
+    ) -> Option<String> {
         let settings = self.settings.read(cx);
         let main_worktree = workspace.main_worktree.as_deref();
         settings
-            .workspace_project(&workspace.root, main_worktree)
+            .thread_project(thread, Some((&workspace.root, main_worktree)))
             .map(|project| project.name.clone())
             .or_else(|| Some(main_worktree?.file_name()?.to_string_lossy().into_owned()))
     }
 
     pub(super) fn launch_checkout(&self, cx: &App) -> PathBuf {
-        if let Some(selection) = &self.picked_checkout {
-            return selection.path().clone();
+        match &self.picked_checkout {
+            Some(CheckoutSelection::Checkout(path)) => return path.clone(),
+            Some(CheckoutSelection::Project(_)) => {
+                return self
+                    .launch_project(cx)
+                    .and_then(|project| project.repositories.first())
+                    .cloned()
+                    .unwrap_or_default();
+            }
+            None => {}
         }
         let checkout = self.checkout.read(cx).value();
         let path = Path::new(checkout.as_str());
@@ -194,13 +455,13 @@ impl Desktop {
         };
         self.settings
             .read(cx)
-            .saved_checkout_project(root)
-            .filter(|project| project.root == *root)
+            .project(root)
+            .filter(|project| !project.archived)
     }
 
     pub(super) fn is_multi_repo_launch(&self, cx: &App) -> bool {
         self.launch_project(cx)
-            .is_some_and(|project| !project.repositories.is_empty())
+            .is_some_and(|project| project.repositories.len() > 1)
     }
 
     pub(super) fn launch_project_name(&self, cx: &App) -> Option<String> {
@@ -274,7 +535,7 @@ impl Desktop {
                                     .icon(IconName::Plus)
                                     .label("Add project")
                                     .on_click(cx.listener(|view, _, window, cx| {
-                                        view.browse_project(true, window, cx)
+                                        view.open_settings(SettingsTarget::NewProject, window, cx)
                                     }))
                             ))
                             .child(control!(
@@ -308,8 +569,13 @@ impl Desktop {
         self.mcp_status = None;
         self.launch_workspace.close_picker();
         let settings = self.settings.read(cx);
-        let projects = settings.saved_projects().to_vec();
-        let selected = self.launch_project(cx).map(|project| project.root.clone());
+        let projects: Vec<_> = settings
+            .saved_projects()
+            .iter()
+            .filter(|p| !p.archived)
+            .cloned()
+            .collect();
+        let selected = self.launch_project(cx).map(|project| project.id.clone());
         let list = cx.new(|cx| {
             let matches = (0..projects.len()).collect();
             let mut state = ListState::new(
@@ -334,7 +600,7 @@ impl Desktop {
                     let picker = list.read(cx).delegate();
                     if let Some(index) = picker.matches.get(ix.row) {
                         view.choose_checkout(
-                            CheckoutSelection::Project(picker.projects[*index].root.clone()),
+                            CheckoutSelection::Project(picker.projects[*index].id.clone()),
                             window,
                             cx,
                         );
@@ -357,17 +623,12 @@ impl Desktop {
         }
     }
 
-    pub(super) fn browse_project(
-        &mut self,
-        save: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn browse_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_project_picker(window, cx);
         if self.checkout_browse.is_some() {
             return;
         }
-        let checkouts = pick_checkouts(save, cx);
+        let checkouts = pick_checkouts(false, cx);
         self.checkout_browse = Some(cx.spawn_in(window, async move |view, cx| {
             let result = checkouts.await;
             let _ = view.update_in(cx, |view, window, cx| {
@@ -375,25 +636,11 @@ impl Desktop {
                 match result {
                     Ok(paths) => {
                         if let Some(root) = paths.first() {
-                            if save
-                                && let Err(error) = view
-                                    .settings
-                                    .update(cx, |settings, cx| settings.save_project(&paths, cx))
-                            {
-                                view.report_error(format!("{error:#}"), cx);
-                            } else {
-                                let selection = if save {
-                                    let project =
-                                        view.settings.read(cx).saved_checkout_project(root);
-                                    CheckoutSelection::Project(project.map_or_else(
-                                        || root.clone(),
-                                        |project| project.root.clone(),
-                                    ))
-                                } else {
-                                    CheckoutSelection::Checkout(root.clone())
-                                };
-                                view.choose_checkout(selection, window, cx);
-                            }
+                            view.choose_checkout(
+                                CheckoutSelection::Checkout(root.clone()),
+                                window,
+                                cx,
+                            );
                         }
                     }
                     Err(error) => view.report_error(format!("{error:#}"), cx),
