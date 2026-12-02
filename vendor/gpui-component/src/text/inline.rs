@@ -6,7 +6,7 @@ use std::{
 
 use gpui::{
     App, BorderStyle, Bounds, CursorStyle, Edges, Element, ElementId, GlobalElementId, Half,
-    HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
+    HighlightStyle, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
     MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, StyledText, TextLayout, Window,
     point, px, quad,
 };
@@ -15,12 +15,16 @@ use crate::{ActiveTheme, global_state::GlobalState, input::Selection, text::node
 
 use super::LinkHandler;
 
+// Size the padding with the surrounding text so it scales with the font.
+const CODE_PADDING: &str = "\u{202f}";
+
 /// A inline element used to render a inline text and support selectable.
 ///
 /// All text in TextView (including the CodeBlock) used this for text rendering.
 pub(super) struct Inline {
     id: ElementId,
     text: SharedString,
+    code_padding: Vec<Range<usize>>,
     links: Rc<Vec<(Range<usize>, LinkMark)>>,
     highlights: Vec<(Range<usize>, HighlightStyle)>,
     styled_text: StyledText,
@@ -59,10 +63,83 @@ impl Inline {
             links: Rc::new(links),
             highlights,
             text: text.clone(),
+            code_padding: Vec::new(),
             styled_text: StyledText::new(text),
             state,
             on_link_click,
         }
+    }
+
+    pub(super) fn with_code_padding(
+        mut self,
+        mut code_ranges: Vec<Range<usize>>,
+        background: Hsla,
+    ) -> Self {
+        if code_ranges.is_empty() {
+            return self;
+        }
+
+        code_ranges.sort_unstable_by_key(|range| range.start);
+        let mut code_edges: Vec<usize> = Vec::new();
+        for range in code_ranges {
+            if let Some(end) = code_edges.last_mut().filter(|end| **end > range.start) {
+                *end = (*end).max(range.end);
+            } else {
+                code_edges.extend([range.start, range.end]);
+            }
+        }
+
+        let mut text = String::new();
+        let mut previous = 0;
+        for &edge in &code_edges {
+            text.push_str(&self.text[previous..edge]);
+            let start = text.len();
+            text.push_str(CODE_PADDING);
+            self.code_padding.push(start..text.len());
+            previous = edge;
+        }
+        text.push_str(&self.text[previous..]);
+        self.text = text.into();
+
+        let display_range = |range: &Range<usize>| {
+            let start = code_edges.partition_point(|&edge| edge <= range.start);
+            let end = code_edges.partition_point(|&edge| edge < range.end);
+            (range.start + start * CODE_PADDING.len())..(range.end + end * CODE_PADDING.len())
+        };
+        self.links = Rc::new(
+            self.links
+                .iter()
+                .filter(|(range, _)| !range.is_empty())
+                .map(|(range, link)| (display_range(range), link.clone()))
+                .collect(),
+        );
+        self.highlights = gpui::combine_highlights(
+            self.highlights
+                .into_iter()
+                .map(|(range, highlight)| (display_range(&range), highlight)),
+            self.code_padding.iter().cloned().map(|range| {
+                (
+                    range,
+                    HighlightStyle {
+                        background_color: Some(background),
+                        ..Default::default()
+                    },
+                )
+            }),
+        )
+        .collect();
+
+        self
+    }
+
+    fn source_offset(&self, display_offset: usize) -> usize {
+        display_offset
+            - self
+                .code_padding
+                .iter()
+                .take_while(|range| range.start < display_offset)
+                .map(|range| range.end.min(display_offset) - range.start)
+                .sum::<usize>()
     }
 
     /// Get link at given mouse position.
@@ -310,7 +387,10 @@ impl Element for Inline {
         let (is_selectable, is_selection, selection) =
             self.layout_selections(&text_layout, window, cx);
 
-        state.selection = selection;
+        // The shared state holds the original text for copying.
+        state.selection = selection.as_ref().map(|selection| {
+            (self.source_offset(selection.start)..self.source_offset(selection.end)).into()
+        });
 
         if is_selection || is_selectable {
             window.set_cursor_style(CursorStyle::IBeam, &hitbox);
@@ -322,7 +402,7 @@ impl Element for Inline {
             window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
         }
 
-        if let Some(selection) = &state.selection {
+        if let Some(selection) = &selection {
             Self::paint_selection(selection, &text_layout, &bounds, window, cx);
         }
 

@@ -583,6 +583,7 @@ impl Paragraph {
         let mut text = String::new();
         let mut highlights: Vec<(Range<usize>, HighlightStyle)> = vec![];
         let mut links: Vec<(Range<usize>, LinkMark)> = vec![];
+        let mut code_ranges = Vec::new();
         let mut offset = 0;
 
         let mut ix = 0;
@@ -605,6 +606,7 @@ impl Paragraph {
                             highlights.clone(),
                             node_cx.on_link_click.clone(),
                         )
+                        .with_code_padding(std::mem::take(&mut code_ranges), cx.theme().accent)
                         .into_any_element(),
                     );
                 }
@@ -652,6 +654,9 @@ impl Paragraph {
                     }
                     if style.code {
                         highlight.background_color = Some(cx.theme().accent);
+                        if !inner_range.is_empty() {
+                            code_ranges.push(inner_range.clone());
+                        }
                     }
 
                     if let Some(mut link_mark) = style.link.clone() {
@@ -691,6 +696,7 @@ impl Paragraph {
                     highlights,
                     node_cx.on_link_click.clone(),
                 )
+                .with_code_padding(code_ranges, cx.theme().accent)
                 .into_any_element(),
             );
         }
