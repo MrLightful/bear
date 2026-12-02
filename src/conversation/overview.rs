@@ -555,4 +555,32 @@ impl Desktop {
                 )
             }))
     }
+
+    #[cfg(target_os = "macos")]
+    fn launch_project_action(
+        &mut self,
+        thread: &ThreadId,
+        action: &crate::settings::projects::ProjectAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .current
+            .as_ref()
+            .is_none_or(|current| current.id != *thread)
+        {
+            return;
+        }
+        if !action.command.trim().is_empty() && !action.command.contains('\0') {
+            self.open_terminal(
+                thread,
+                super::terminal_pane::TerminalLaunch::Action {
+                    name: &action.name,
+                    command: &action.command,
+                },
+                window,
+                cx,
+            );
+        }
+    }
 }

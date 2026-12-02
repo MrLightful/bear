@@ -60,7 +60,7 @@ pub(super) struct Sidebar {
     pub(super) width: f32,
     pub(super) focus: FocusHandle,
     open: Option<bool>,
-    transition: Option<(Instant, f32)>,
+    transition: PanelTransition,
 }
 
 impl Sidebar {
@@ -69,7 +69,7 @@ impl Sidebar {
             width,
             focus: cx.focus_handle(),
             open: None,
-            transition: None,
+            transition: PanelTransition::default(),
         }
     }
 
@@ -77,26 +77,39 @@ impl Sidebar {
         self.open.unwrap_or(default)
     }
 
+    pub(super) fn toggle(&mut self, was_open: bool) {
+        self.transition.retarget(was_open);
+        self.open = Some(!was_open);
+    }
+
+    pub(super) fn fraction(&mut self, default: bool, window: &mut Window) -> f32 {
+        let open = self.is_open(default);
+        self.transition.fraction(open, window)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct PanelTransition(Option<(Instant, f32)>);
+
+impl PanelTransition {
     fn progress(&self, open: bool) -> f32 {
         let target = if open { 1.0 } else { 0.0 };
-        let Some((start, from)) = self.transition else {
+        let Some((start, from)) = self.0 else {
             return target;
         };
         let elapsed = (start.elapsed().as_secs_f32() / 0.18).min(1.0);
         target + (from - target) * (1.0 - elapsed).powi(3)
     }
 
-    pub(super) fn toggle(&mut self, was_open: bool) {
+    pub(super) fn retarget(&mut self, was_open: bool) {
         let from = self.progress(was_open);
-        self.open = Some(!was_open);
-        self.transition = (!prefers_reduced_motion()).then(|| (Instant::now(), from));
+        self.0 = (!prefers_reduced_motion()).then(|| (Instant::now(), from));
     }
 
-    pub(super) fn fraction(&mut self, default: bool, window: &mut Window) -> f32 {
-        let open = self.is_open(default);
+    pub(super) fn fraction(&mut self, open: bool, window: &mut Window) -> f32 {
         let fraction = self.progress(open);
         if fraction == if open { 1.0 } else { 0.0 } {
-            self.transition = None;
+            self.0 = None;
         } else {
             window.request_animation_frame();
         }

@@ -24,8 +24,6 @@ mod svg_preview;
 #[cfg(target_os = "macos")]
 mod terminal;
 #[cfg(target_os = "macos")]
-mod terminal_actions;
-#[cfg(target_os = "macos")]
 mod terminal_pane;
 mod traces;
 mod transcript;
@@ -2549,6 +2547,17 @@ impl Render for Desktop {
         } else {
             0.
         };
+        let bottom = if self.local_workspace_visible() {
+            self.current.as_ref().map_or(0., |thread| {
+                self.workspaces
+                    .get_mut(&thread.id)
+                    .expect("selected workspace")
+                    .bottom_panel
+                    .fraction(window)
+            })
+        } else {
+            0.
+        };
         self.sync_overview(
             right_open
                 && self.local_workspace_visible()
@@ -2856,7 +2865,13 @@ impl Render for Desktop {
                             .as_ref()
                             .filter(|_| self.local_workspace_visible()),
                         |pane, thread| {
-                            pane.child(self.bottom_panel(thread, conversation_width, window, cx))
+                            pane.child(self.bottom_panel(
+                                thread,
+                                conversation_width,
+                                bottom,
+                                window,
+                                cx,
+                            ))
                         },
                     ),
             )
@@ -2902,7 +2917,7 @@ impl Render for Desktop {
                                     .absolute()
                                     .right_0()
                                     .top_10()
-                                    .bottom(px(workspace.bottom_panel.height(window)))
+                                    .bottom(px(workspace.bottom_panel.height(bottom, window)))
                             })
                             .child(
                                 v_flex()
@@ -2935,7 +2950,7 @@ impl Render for Desktop {
                             .when(narrow, |handle| {
                                 handle.bottom(px(self.workspaces[&thread.id]
                                     .bottom_panel
-                                    .height(window)))
+                                    .height(bottom, window)))
                             }),
                     )
                 },
