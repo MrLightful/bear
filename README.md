@@ -1,6 +1,6 @@
 # Bear
 
-Bear is an opinionated desktop app for working with coding agents. It doesn't innovate. It brings my favorite features from other tools together in one simple app. **Bare** minimum that I need.
+Bear is an opinionated coding agent orchestration app. It doesn't innovate. It brings my favorite features from other tools together in one simple app. **Bare** minimum that I need.
 
 Largely inspired by [Conductor](https://www.conductor.build/). Also by [T3 Code](https://t3.codes/), [Claude](https://claude.ai/), and more.
 
