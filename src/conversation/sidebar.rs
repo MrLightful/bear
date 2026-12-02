@@ -66,11 +66,7 @@ impl Sidebar {
     pub(super) fn toggle(&mut self, was_open: bool) {
         let from = self.progress(was_open);
         self.open = Some(!was_open);
-        self.transition = Some((Instant::now(), from));
-        #[cfg(target_os = "macos")]
-        if objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion() {
-            self.transition = None;
-        }
+        self.transition = (!prefers_reduced_motion()).then(|| (Instant::now(), from));
     }
 
     pub(super) fn fraction(&mut self, default: bool, window: &mut Window) -> f32 {

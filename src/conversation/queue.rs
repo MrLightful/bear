@@ -1,5 +1,11 @@
 use super::*;
 use huggler::{MessageId, RunActivity, RunStatus};
+use std::{
+    cell::RefCell,
+    time::{Duration, Instant},
+};
+
+const QUEUE_REORDER_DURATION: Duration = Duration::from_millis(160);
 
 #[derive(Default)]
 pub(super) struct MessageQueue {
@@ -7,6 +13,8 @@ pub(super) struct MessageQueue {
     collapsed: bool,
     editing: Option<QueueEdit>,
     expired_draft: Option<String>,
+    scroll: ScrollHandle,
+    reorder: RefCell<Option<QueueReorder>>,
 }
 
 struct QueueEdit {
@@ -29,6 +37,30 @@ struct QueueDrag {
     preview: String,
 }
 
+struct QueueReorder {
+    run: RunId,
+    preview: WeakEntity<QueueDragPreview>,
+    reduce_motion: bool,
+    invalidated: bool,
+    offsets: HashMap<RunId, RowOffset>,
+}
+
+struct RowOffset {
+    from: Pixels,
+    to: Pixels,
+    started: Instant,
+}
+
+impl RowOffset {
+    fn sample(&self, now: Instant) -> Pixels {
+        let remaining = (1.0
+            - now.duration_since(self.started).as_secs_f32()
+                / QUEUE_REORDER_DURATION.as_secs_f32())
+        .max(0.0);
+        self.to + (self.from - self.to) * remaining.powi(3)
+    }
+}
+
 impl MessageQueue {
     pub(super) fn hides_run(&self, detail: &ConversationDetail, run: &RunId) -> bool {
         Self::hidden(&self.messages, &detail.activity, run)
@@ -44,15 +76,11 @@ impl MessageQueue {
             })
     }
 
-    fn move_action(&self, run: &RunId, target: &RunId) -> Option<Action> {
-        let source = self
-            .messages
-            .iter()
-            .position(|message| &message.run == run)?;
-        let destination = self
-            .messages
-            .iter()
-            .position(|message| &message.run == target)?;
+    fn row_index(&self, run: &RunId) -> Option<usize> {
+        self.messages.iter().position(|message| &message.run == run)
+    }
+
+    fn move_action(&self, source: usize, destination: usize) -> Option<Action> {
         if source == destination {
             return None;
         }
@@ -61,9 +89,109 @@ impl MessageQueue {
             .get(destination + usize::from(source < destination))
             .map(|message| message.run.clone());
         Some(Action::MoveQueued {
-            run: run.clone(),
+            run: self.messages[source].run.clone(),
             before,
         })
+    }
+
+    // Use the unshifted rows for hit testing so a moving row cannot change its
+    // own insertion threshold. Scroll offsets convert those bounds to window coordinates.
+    fn drag_destination(&self, source: usize, pointer: Point<Pixels>) -> usize {
+        if !self.scroll.bounds().contains(&pointer) {
+            return source;
+        }
+        let scroll_y = self
+            .scroll
+            .offset()
+            .y
+            .clamp(-self.scroll.max_offset().height, px(0.));
+        let y = pointer.y - scroll_y;
+        for (index, _) in self.messages.iter().enumerate() {
+            let Some(bounds) = self.scroll.bounds_for_item(index) else {
+                return source;
+            };
+            if y < bounds.top() + bounds.size.height / 2. {
+                return if index > source { index - 1 } else { index };
+            }
+        }
+        self.messages.len() - 1
+    }
+
+    fn drag_offsets(&self, window: &Window, cx: &App) -> (Option<usize>, Vec<Pixels>) {
+        let mut reorder = self.reorder.borrow_mut();
+        let Some(drag) = reorder.as_mut() else {
+            return (None, Vec::new());
+        };
+        let dragging = cx.has_active_drag() && drag.preview.upgrade().is_some();
+        if drag.invalidated {
+            if !dragging {
+                *reorder = None;
+            }
+            return (None, Vec::new());
+        }
+        let Some(source) = self.row_index(&drag.run) else {
+            *reorder = None;
+            return (None, Vec::new());
+        };
+        let destination = if dragging {
+            self.drag_destination(source, window.mouse_position())
+        } else {
+            source
+        };
+        let origin = self.scroll.bounds_for_item(source);
+        let target = self.scroll.bounds_for_item(destination);
+        let now = Instant::now();
+        let mut animating = false;
+        let offsets = self
+            .messages
+            .iter()
+            .enumerate()
+            .map(|(index, message)| {
+                let desired = match (origin, target) {
+                    (Some(origin), Some(target)) if index == source && destination > source => {
+                        target.bottom() - origin.bottom()
+                    }
+                    (Some(origin), Some(target)) if index == source => target.top() - origin.top(),
+                    (Some(origin), _) if source < index && index <= destination => {
+                        -origin.size.height
+                    }
+                    (Some(origin), _) if destination <= index && index < source => {
+                        origin.size.height
+                    }
+                    _ => px(0.),
+                };
+                if drag.reduce_motion {
+                    return desired;
+                }
+                let motion = drag
+                    .offsets
+                    .entry(message.run.clone())
+                    .or_insert(RowOffset {
+                        from: px(0.),
+                        to: px(0.),
+                        started: now,
+                    });
+                if motion.to != desired {
+                    *motion = RowOffset {
+                        from: motion.sample(now),
+                        to: desired,
+                        started: now,
+                    };
+                }
+                let current = motion.sample(now);
+                animating |= current != desired;
+                current
+            })
+            .collect();
+        if animating {
+            window.request_animation_frame();
+        }
+        if dragging || animating {
+            (Some(source), offsets)
+        } else {
+            *reorder = None;
+            (None, Vec::new())
+        }
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -117,6 +245,17 @@ impl MessageQueue {
                     detail.activity.push(activity);
                 }
             }
+        }
+        // A queue refresh can dispatch or insert a message mid-drag. Invalidate the
+        // preview instead of applying a drop against a different set of row bounds.
+        if let Some(drag) = self.reorder.get_mut()
+            && !self
+                .messages
+                .iter()
+                .map(|message| &message.run)
+                .eq(messages.iter().map(|message| &message.run))
+        {
+            drag.invalidated = true;
         }
         self.messages = messages;
         if let Some(text) = self.take_expired_draft(cx) {
@@ -194,11 +333,60 @@ impl Desktop {
         else {
             return;
         };
-        if let Some(action) = self.workspaces[&thread.id]
-            .queue
-            .move_action(&drag.run, target)
+        let queue = &self.workspaces[&thread.id].queue;
+        if let Some(source) = queue.row_index(&drag.run)
+            && let Some(destination) = queue.row_index(target)
+            && let Some(action) = queue.move_action(source, destination)
         {
             self.queue_action(thread.id.clone(), action, cx);
+        }
+    }
+
+    fn drop_queued(&mut self, drag: &QueueDrag, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(thread) = self
+            .current
+            .as_ref()
+            .filter(|thread| thread.id == drag.thread)
+        else {
+            return;
+        };
+        let queue = &self.workspaces[&thread.id].queue;
+        if !queue
+            .reorder
+            .borrow()
+            .as_ref()
+            .is_some_and(|reorder| reorder.run == drag.run && !reorder.invalidated)
+        {
+            return;
+        }
+        let Some(source) = queue.row_index(&drag.run) else {
+            return;
+        };
+        let destination = queue.drag_destination(source, window.mouse_position());
+        if let Some(action) = queue.move_action(source, destination) {
+            queue.reorder.borrow_mut().take();
+            self.queue_action(thread.id.clone(), action, cx);
+        }
+    }
+
+    pub(super) fn cancel_queue_drag(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.key == "escape"
+            && self.current.as_ref().is_some_and(|thread| {
+                self.workspaces[&thread.id]
+                    .queue
+                    .reorder
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|drag| drag.preview.upgrade().is_some())
+            })
+            && cx.stop_active_drag(window)
+        {
+            cx.stop_propagation();
         }
     }
 
@@ -318,6 +506,7 @@ impl Desktop {
                     }),
             )
             .when(!queue.collapsed, |panel| {
+                let (source, offsets) = queue.drag_offsets(window, cx);
                 panel.child(
                     v_flex()
                         .id("queued-messages")
@@ -325,8 +514,38 @@ impl Desktop {
                         .border_color(border)
                         .max_h((window.viewport_size().height * 0.32).min(px(240.)))
                         .overflow_y_scroll()
+                        .track_scroll(&queue.scroll)
+                        .on_drop(cx.listener(Self::drop_queued))
                         .children(queue.messages.iter().enumerate().map(|(index, message)| {
-                            self.queued_row(thread, queue, index, message, cx)
+                            let offset = offsets.get(index).copied().unwrap_or_default();
+                            let row = self.queued_row(
+                                thread,
+                                queue,
+                                index,
+                                message,
+                                source == Some(index),
+                                cx,
+                            );
+                            div().flex_shrink_0().child(
+                                div().relative().top(offset).child(row).when(
+                                    source == Some(index),
+                                    |row| {
+                                        row.child(
+                                            div()
+                                                .absolute()
+                                                .inset_0()
+                                                .mx_2()
+                                                .my_1()
+                                                .rounded_md()
+                                                .border_1()
+                                                .border_color(
+                                                    cx.theme().muted_foreground.opacity(0.48),
+                                                )
+                                                .bg(cx.theme().muted.opacity(0.65)),
+                                        )
+                                    },
+                                ),
+                            )
                         })),
                 )
             })
@@ -338,13 +557,15 @@ impl Desktop {
         queue: &MessageQueue,
         index: usize,
         message: &QueuedMessage,
+        ghost: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let row = v_flex()
             .id(SharedString::from(message.run.0.clone()))
             .px_3()
             .py_2()
-            .flex_shrink_0();
+            .flex_shrink_0()
+            .when(ghost, |row| row.invisible());
         if let Some(edit) = queue
             .editing
             .as_ref()
@@ -411,37 +632,40 @@ impl Desktop {
             preview: message.preview.clone(),
         };
         let target = drag.run.clone();
-        let drop_target = target.clone();
         let edit_thread = thread.id.clone();
         let edit_run = target.clone();
         let edit_message = message.id.clone();
         let delete_thread = thread.id.clone();
-        let hover = cx.theme().secondary_hover;
-        row.drag_over(move |style, drag: &QueueDrag, _, _| {
-            if drag.run != target {
-                style.bg(hover)
-            } else {
-                style
-            }
-        })
-        .on_drop(cx.listener(move |view, drag: &QueueDrag, _, cx| {
-            view.move_queued(drag, &drop_target, cx);
-        }))
-        .child(
+        let hover_foreground = cx.theme().foreground;
+        let desktop = cx.entity().downgrade();
+        row.child(
             h_flex()
                 .gap_2()
                 .child(control!(
                     format!("Drag queued/{}", message.preview),
                     div()
                         .id("drag-queued-message")
-                        .cursor_grab()
+                        .cursor_grabbing()
+                        .hover(move |style| style.cursor_grab().text_color(hover_foreground))
                         .flex_shrink_0()
                         .px_1()
                         .py_1()
                         .text_color(cx.theme().muted_foreground)
                         .child(Icon::new(IconName::Menu).xsmall())
-                        .on_drag(drag.clone(), |drag, _, _, cx| {
-                            cx.new(|_| QueueDragPreview(drag.preview.clone()))
+                        .on_drag(drag.clone(), move |drag, _, _, cx| {
+                            let preview = cx.new(|_| QueueDragPreview(drag.preview.clone()));
+                            let _ = desktop.update(cx, |view, cx| {
+                                let queue = &view.workspaces[&drag.thread].queue;
+                                *queue.reorder.borrow_mut() = Some(QueueReorder {
+                                    run: drag.run.clone(),
+                                    preview: preview.downgrade(),
+                                    reduce_motion: prefers_reduced_motion(),
+                                    invalidated: false,
+                                    offsets: HashMap::new(),
+                                });
+                                cx.notify();
+                            });
+                            preview
                         })
                 ))
                 .child(
@@ -541,16 +765,21 @@ struct QueueDragPreview(String);
 
 impl Render for QueueDragPreview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        h_flex()
+            .gap_2()
             .max_w(px(320.))
-            .truncate()
-            .px_3()
-            .py_2()
+            .px_2()
+            .py_1()
             .rounded_md()
-            .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().background)
+            .shadow_md()
+            .bg(cx.theme().popover)
+            .text_color(cx.theme().popover_foreground)
             .text_sm()
-            .child(self.0.clone())
+            .child(
+                Icon::new(IconName::Menu)
+                    .xsmall()
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .child(div().min_w_0().truncate().child(self.0.clone()))
     }
 }
