@@ -1,5 +1,9 @@
 # Verify desktop changes
 
+## State compatibility
+
+The Huggler revision that adds cross-project tools upgrades the local SQLite database to schema 51. Keep a pre-upgrade state backup if you need to roll back to a Bear build that only understands schema 50.
+
 ## macOS desktop checks
 
 Use Xcode, Python 3.12 or later, and a macOS GUI session. Run the commands from the Bear checkout. Build the qualification binary once for the [desktop coding checks](desktop-coding.md#reproduce-the-desktop-check) and the history check.

@@ -11,6 +11,7 @@ pub(crate) mod markdown_view;
 mod mcp_status;
 mod models;
 mod overview;
+mod project_access;
 mod project_actions;
 mod projects;
 mod pull_requests;
@@ -110,6 +111,7 @@ struct ConversationError {
 struct Workspace {
     root: PathBuf,
     agent_repositories_pending: bool,
+    project_access: project_access::ProjectAccess,
     main_worktree: Option<PathBuf>,
     worktree_initialized: bool,
     files: Entity<FileTree>,
@@ -1038,6 +1040,7 @@ impl Desktop {
                 Workspace {
                     root,
                     agent_repositories_pending: true,
+                    project_access: Default::default(),
                     main_worktree: None,
                     worktree_initialized,
                     files,
@@ -2485,6 +2488,7 @@ impl Desktop {
                             .gap_2()
                             .child(self.model_control(cx))
                             .child(div().flex_1().min_w_0())
+                            .children(self.project_access_control(thread, cx))
                             .child(self.mcp_status_control(window, cx))
                             .child(
                                 h_flex()

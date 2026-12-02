@@ -186,6 +186,33 @@ for line in sys.stdin:
             issue = call("issue_read", number=12)["issue"]
             assert issue["title"] == "Fixture issue"
             finish("Verified Bear management tools")
+        elif text == "Exercise cross-project launch":
+            source, = call("project_list")["projects"]
+            approve_mcp("project_list")
+            destination, = [entry for entry in call("project_list")["projects"]
+                            if entry["projectId"] != source["projectId"]]
+            assert destination["title"] == "Destination" and destination["canLaunch"]
+            project_id = destination["projectId"]
+            project = call("project_read", projectId=project_id)
+            assert Path(project["root"]).name == "destination"
+            assert call("project_refs", projectId=project_id)["refs"]
+            assert call("worktree_list", projectId=project_id)["worktrees"]
+            launch = dict(title="Cross-project conversation", projectId=project_id,
+                          workspaceStrategy={"type": "worktree", "baseRef": "refs/heads/main"},
+                          prompt="Report the managed checkout", clientRequestId="cross-project")
+            receipt = call("thread_launch", **launch)
+            assert receipt["projectId"] == project_id and receipt["checkoutPath"] != project["root"]
+            assert call("thread_launch", **launch) == receipt
+            target = {"threadId": receipt["threadId"]}
+            assert call("thread_wait", **target, runId=receipt["runId"],
+                        timeoutMs=4000)["status"] == "completed"
+            assert call("thread_read", **target)["messages"][0]["message"]["text"] == receipt["checkoutPath"]
+            approve_mcp("project_read")
+            assert call("project_list")["projects"] == [source]
+            assert call("project_read", projectId=project_id)["code"] == "forbidden"
+            assert call("thread_launch", **{**launch, "clientRequestId": "after-revoke"})["code"] == "forbidden"
+            assert call("thread_read", **target)["messages"]
+            finish("Verified cross-project access")
         elif text == "Report the managed checkout":
             finish(str(Path.cwd()))
         elif text.startswith("Use the huggler"):
