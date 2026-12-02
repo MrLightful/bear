@@ -168,6 +168,20 @@ impl Inline {
             return self;
         }
 
+        // Code ranges refer to the text before link spacers were inserted.
+        let icon_starts: Vec<_> = self
+            .icons
+            .iter()
+            .enumerate()
+            .map(|(count, (index, _))| index - count * LINK_ICON_SPACE.len())
+            .collect();
+        for range in &mut code_ranges {
+            range.start +=
+                icon_starts.partition_point(|&index| index <= range.start) * LINK_ICON_SPACE.len();
+            range.end +=
+                icon_starts.partition_point(|&index| index < range.end) * LINK_ICON_SPACE.len();
+        }
+
         code_ranges.sort_unstable_by_key(|range| range.start);
         let mut code_edges: Vec<usize> = Vec::new();
         for range in code_ranges {
@@ -204,6 +218,9 @@ impl Inline {
         );
         for (range, _) in &mut self.highlights {
             *range = display_range(range);
+        }
+        for (index, _) in &mut self.icons {
+            *index += code_edges.partition_point(|&edge| edge <= *index) * CODE_PADDING.len();
         }
         self.code_background = Some((background, radius));
 
@@ -561,15 +578,21 @@ impl Element for Inline {
         self.styled_text
             .paint(global_id, None, bounds, &mut (), &mut (), window, cx);
 
-        let line_height = window.line_height();
+        let line_height = text_layout.line_height();
         for (index, icon) in &self.icons {
-            if let (Some(start), Some(end)) = (
+            if let (Some(start), Some(end), Some(line)) = (
                 text_layout.position_for_index(*index),
                 text_layout.position_for_index(*index + LINK_ICON_SPACE.len()),
+                text_layout.line_layout_for_index(*index),
             ) {
-                let size = (end.x - start.x - px(2.)).min(line_height * 0.8);
+                let shaped = &line.unwrapped_layout;
+                let size = (end.x - start.x - px(2.)).min(shaped.font_size);
                 if start.y == end.y && size > px(0.) {
-                    let origin = start + point(px(0.), (line_height - size) / 2.);
+                    let text_system = cx.text_system();
+                    let font = text_system.resolve_font(&window.text_style().font());
+                    let cap_height = text_system.cap_height(font, shaped.font_size);
+                    let baseline = (line_height + shaped.ascent - shaped.descent) / 2.;
+                    let origin = start + point(px(0.), baseline - (cap_height + size) / 2.);
                     let _ = window.paint_svg(
                         Bounds::new(origin, gpui::size(size, size)),
                         icon.clone().path(),
