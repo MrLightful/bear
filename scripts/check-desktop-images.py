@@ -14,16 +14,16 @@ import zlib
 from desktop_check import ROOT, launch_thread, run_window, send_message
 
 
-def fixture_png():
+def fixture_png(width=144, height=32):
     def chunk(kind, data):
         body = kind + data
         return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
 
-    row = b"\x00" + b"\x0e\x99\x76" * 144
+    row = b"\x00" + b"\x0e\x99\x76" * width
     return (
         b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", struct.pack(">2I5B", 144, 32, 8, 2, 0, 0, 0))
-        + chunk(b"IDAT", zlib.compress(row * 32))
+        + chunk(b"IHDR", struct.pack(">2I5B", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(row * height))
         + chunk(b"IEND", b"")
     )
 
@@ -52,7 +52,7 @@ def main(executable):
             (checkout / "workspace chart.png").write_bytes(png)
             screenshot = checkout / ".context" / "desktop screenshot.png"
             screenshot.parent.mkdir()
-            screenshot.write_bytes(png)
+            screenshot.write_bytes(fixture_png(1200, 825))
             (case / "outside.png").write_bytes(png)
             (checkout / "outside.png").symlink_to(case / "outside.png")
             embedded = base64.b64encode(png).decode()
@@ -98,6 +98,13 @@ def main(executable):
                 {"see": "response-image-status/Missing chart/Image unavailable"},
                 {"absent": "response-image/Code stays text"},
                 {"absent": "load-response-image/Web chart"},
+                {"resize": [1440, 900]},
+                {"min_height": ["response-image/Desktop screenshot", 460]},
+                {"max_height": ["response-image/Desktop screenshot", 485]},
+                {"click": "response-image/Desktop screenshot"},
+                {"see": "File tab/.context/desktop screenshot.png"},
+                {"see": "Rendered image"},
+                {"absent": "Keep open File tab/.context/desktop screenshot.png"},
             ], env)
             assert requests == ["/chart"], requests
 

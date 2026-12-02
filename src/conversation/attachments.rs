@@ -418,6 +418,14 @@ impl Preview {
 }
 
 pub(super) fn image_preview(bytes: &[u8], upscale: bool) -> Option<Arc<RenderImage>> {
+    bounded_image_preview(bytes, upscale, (840, 440))
+}
+
+pub(super) fn bounded_image_preview(
+    bytes: &[u8],
+    upscale: bool,
+    (max_width, max_height): (u32, u32),
+) -> Option<Arc<RenderImage>> {
     use image::{Frame, ImageReader, Limits};
     let mut reader = ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
@@ -428,8 +436,8 @@ pub(super) fn image_preview(bytes: &[u8], upscale: bool) -> Option<Arc<RenderIma
     limits.max_alloc = Some(64 * 1024 * 1024);
     reader.limits(limits);
     let image = reader.decode().ok()?;
-    let image = if upscale || image.width() > 840 || image.height() > 440 {
-        image.thumbnail(840, 440)
+    let image = if upscale || image.width() > max_width || image.height() > max_height {
+        image.thumbnail(max_width, max_height)
     } else {
         image
     };
