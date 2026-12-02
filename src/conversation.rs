@@ -2,6 +2,7 @@ mod agent_activity;
 mod archive;
 mod attachments;
 mod backlog;
+mod bottom_panel;
 mod document_tabs;
 mod file_tree;
 pub(crate) mod follow_ups;
@@ -116,6 +117,7 @@ struct Workspace {
     changes: Entity<Changes>,
     documents: DocumentTabs,
     traces: traces::Traces,
+    bottom_panel: bottom_panel::BottomPanel,
     draft: Entity<InputState>,
     queue: queue::MessageQueue,
     side_chats: side_chat::SideChats,
@@ -140,7 +142,6 @@ enum WorkspaceTab {
     Overview,
     AllFiles,
     Changes,
-    Traces,
     SideChat,
 }
 
@@ -150,7 +151,6 @@ impl WorkspaceTab {
             Self::Overview => "Overview",
             Self::AllFiles => "All files",
             Self::Changes => "Changes",
-            Self::Traces => "Traces",
             Self::SideChat => "Side chat",
         }
     }
@@ -159,7 +159,7 @@ impl WorkspaceTab {
         match self {
             Self::AllFiles => workspace.files.update(cx, |tree, cx| tree.refresh(cx)),
             Self::Changes => workspace.changes.update(cx, |panel, cx| panel.refresh(cx)),
-            Self::Overview | Self::Traces | Self::SideChat => {}
+            Self::Overview | Self::SideChat => {}
         }
     }
 }
@@ -998,6 +998,7 @@ impl Desktop {
                     changes,
                     documents: DocumentTabs::default(),
                     traces: traces::Traces::default(),
+                    bottom_panel: bottom_panel::BottomPanel::new(cx),
                     draft,
                     queue: queue::MessageQueue::default(),
                     side_chats: Default::default(),
@@ -1829,9 +1830,6 @@ impl Desktop {
             if self.workspace_tab != WorkspaceTab::Changes {
                 WorkspaceTab::Changes.refresh(workspace, cx);
             }
-            if self.workspace_tab == WorkspaceTab::Traces {
-                self.refresh_trace_list();
-            }
         }
         cx.notify();
     }
@@ -1938,8 +1936,6 @@ impl Desktop {
                     (WorkspaceTab::AllFiles, false) => "Show all files",
                     (WorkspaceTab::Changes, true) => "Hide changes",
                     (WorkspaceTab::Changes, false) => "Show changes",
-                    (WorkspaceTab::Traces, true) => "Hide traces",
-                    (WorkspaceTab::Traces, false) => "Show traces",
                     (WorkspaceTab::SideChat, true) => "Hide side chat",
                     (WorkspaceTab::SideChat, false) => "Show side chat",
                 };
@@ -1972,7 +1968,6 @@ impl Desktop {
                     WorkspaceTab::Overview,
                     WorkspaceTab::AllFiles,
                     WorkspaceTab::Changes,
-                    WorkspaceTab::Traces,
                     WorkspaceTab::SideChat,
                 ]
                 .into_iter()
@@ -2022,9 +2017,6 @@ impl Desktop {
                                     {
                                         side.draft.focus_handle(cx).focus(window);
                                     }
-                                }
-                                if tab == WorkspaceTab::Traces {
-                                    view.refresh_trace_list();
                                 }
                                 cx.notify();
                             }))
@@ -2566,10 +2558,6 @@ impl Render for Desktop {
         let right_max = SidebarEdge::Right.max_width(viewport, narrow, self.navigation.width, left);
         let left_width = self.navigation.width.min(left_max);
         let right_width = self.right_sidebar.width.min(right_max);
-        #[cfg(target_os = "macos")]
-        let terminal_max_height =
-            (f32::from(window.viewport_size().height) - if narrow { 40. } else { 0. } - 144.)
-                .max(100.);
         let conversation_width =
             px(viewport - left_width * left - if narrow { 0. } else { right_width * right });
         div()
@@ -2860,7 +2848,15 @@ impl Render for Desktop {
                                 cx,
                             ),
                         }
-                    }),
+                    })
+                    .when_some(
+                        self.current
+                            .as_ref()
+                            .filter(|_| self.local_workspace_visible()),
+                        |pane, thread| {
+                            pane.child(self.bottom_panel(thread, conversation_width, window, cx))
+                        },
+                    ),
             )
             .when(left == 1., |layout| {
                 layout.child(SidebarEdge::Left.handle(
@@ -2888,9 +2884,6 @@ impl Render for Desktop {
                             .into_any_element(),
                         WorkspaceTab::AllFiles => workspace.files.clone().into_any_element(),
                         WorkspaceTab::Changes => workspace.changes.clone().into_any_element(),
-                        WorkspaceTab::Traces => self
-                            .trace_panel(&thread.id, px(right_width), window, cx)
-                            .into_any_element(),
                         WorkspaceTab::SideChat => self
                             .side_chat_panel(&thread.id, px(right_width), window, cx)
                             .into_any_element(),
@@ -2903,7 +2896,11 @@ impl Render for Desktop {
                             // Keep file clicks inside the panel even when it covers the workspace.
                             .occlude()
                             .when(narrow, |panel| {
-                                panel.absolute().right_0().top_10().bottom_0()
+                                panel
+                                    .absolute()
+                                    .right_0()
+                                    .top_10()
+                                    .bottom(px(workspace.bottom_panel.height(window)))
                             })
                             .child(
                                 v_flex()
@@ -2914,39 +2911,31 @@ impl Render for Desktop {
                                     .border_color(cx.theme().sidebar_border)
                                     .bg(cx.theme().sidebar)
                                     .child(self.workspace_tabs(right_width, workspace, cx))
-                                    .child(div().flex_1().min_h_0().overflow_hidden().child(panel))
-                                    .map(|panel| {
-                                        #[cfg(target_os = "macos")]
-                                        let panel = panel.child(self.terminal_pane(
-                                            thread,
-                                            terminal_max_height,
-                                            window,
-                                            cx,
-                                        ));
-                                        panel
-                                    }),
+                                    .child(div().flex_1().min_h_0().overflow_hidden().child(panel)),
                             ),
                     )
                 },
             )
-            .when(
-                self.current.is_some() && !self.show_settings && right == 1.,
-                |layout| {
+            .when_some(
+                self.current
+                    .as_ref()
+                    .filter(|_| !self.show_settings && right == 1.),
+                |layout, thread| {
                     let resize = match self.workspace_tab {
                         WorkspaceTab::Overview => "Resize overview",
                         WorkspaceTab::AllFiles => "Resize all files",
                         WorkspaceTab::Changes => "Resize changes",
-                        WorkspaceTab::Traces => "Resize traces",
                         WorkspaceTab::SideChat => "Resize side chat",
                     };
-                    layout.child(SidebarEdge::Right.handle(
-                        resize,
-                        right_width,
-                        right_max,
-                        narrow,
-                        window,
-                        cx,
-                    ))
+                    layout.child(
+                        SidebarEdge::Right
+                            .handle(resize, right_width, right_max, narrow, window, cx)
+                            .when(narrow, |handle| {
+                                handle.bottom(px(self.workspaces[&thread.id]
+                                    .bottom_panel
+                                    .height(window)))
+                            }),
+                    )
                 },
             )
             .on_drag_move(

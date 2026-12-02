@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the native terminal through the desktop sidebar and a local shell."""
+"""Exercise the native terminal through the bottom panel and a local shell."""
 import os
 from pathlib import Path
 import signal
@@ -29,16 +29,16 @@ def check(binary, root):
     run_window(binary, root / "state", [
         *launch_thread(first, "First shell", current=True),
         {"resize": [1120, 740]},
-        {"see": "Expand terminal"}, {"absent": "Terminal grid"},
-        {"click": "Expand terminal"}, {"see": "Terminal grid"},
-        {"above": ["Changes tab", "Resize terminal"]}, {"in_lower_half": "Terminal grid"},
+        {"see": "Terminal tab"}, {"absent": "Terminal grid"},
+        {"click": "Message"}, {"key": "cmd-j"}, {"see": "Terminal grid"},
+        {"above": ["Resize bottom panel", "Terminal tab"]}, {"in_lower_half": "Terminal grid"},
         {"max_height": ["Terminal grid", 210]},
         *command('pwd > pwd.txt; git rev-parse --show-toplevel > git-root.txt; echo $$ > shell.pid'),
         {"file_text": [str(first / "pwd.txt"), f"{first.resolve()}\n"]},
         {"file_text": [str(first / "git-root.txt"), f"{first.resolve()}\n"]},
         *command('stty size > initial-size.txt; export HUGGLER_TEST_SHELL=first'),
         {"see": "Close Terminal 1"},
-        {"drag_y": ["Resize terminal", -130]}, {"min_height": ["Terminal grid", 310]},
+        {"drag_y": ["Resize bottom panel", -130]}, {"min_height": ["Terminal grid", 290]},
         *command('stty size > resized-size.txt'),
         {"click": "New terminal"}, {"see": "Terminal tab/Terminal 2"},
         *command('pwd > second-tab-pwd.txt; echo "${HUGGLER_TEST_SHELL:-fresh}" > second-tab.txt; '
@@ -60,13 +60,19 @@ def check(binary, root):
         *command('echo "$HUGGLER_TEST_SHELL" > after-inactive-close.txt'),
         {"file_text": [str(first / "after-inactive-close.txt"), "first\n"]},
         {"click": "All files tab"}, {"see": "All files tab"}, {"see": "Terminal grid"},
-        {"click": "Collapse terminal"}, {"absent": "Terminal grid"},
-        {"click": "Expand terminal"},
+        {"click": "Background tab"}, {"see": "Watch Terminal 1"},
+        {"absent": "Terminal grid"}, {"click": "Watch Terminal 1"},
+        {"see": "Terminal grid"}, {"key": "cmd-j"}, {"absent": "Terminal grid"},
+        {"key": "cmd-j"}, {"see": "Stop watching Terminal 1"}, {"see": "Terminal grid"},
+        {"click": "Stop watching Terminal 1"}, {"absent": "Terminal grid"},
+        {"click": "Terminal tab"},
+        {"click": "Terminal grid"}, {"key": "cmd-j"}, {"absent": "Terminal grid"},
+        {"key": "cmd-j"}, {"see": "Terminal grid"},
         *command('echo "$HUGGLER_TEST_SHELL" > after-collapse.txt'),
         {"file_text": [str(first / "after-collapse.txt"), "first\n"]},
         *launch_thread(second, "Second shell", current=True),
-        {"see": "Expand terminal"}, {"absent": "Terminal grid"},
-        {"click": "Expand terminal"},
+        {"see": "Terminal tab"}, {"absent": "Terminal grid"},
+        {"click": "Terminal tab"},
         *command('pwd > pwd.txt; echo "${HUGGLER_TEST_SHELL:-fresh}" > session.txt; echo $$ > shell.pid'),
         {"file_text": [str(second / "pwd.txt"), f"{second.resolve()}\n"]},
         {"file_text": [str(second / "session.txt"), "fresh\n"]},
@@ -74,12 +80,15 @@ def check(binary, root):
         {"file_text": [str(second / "job-ready.txt"), "started\n"]},
         {"click": "Close Terminal 1"}, {"see": "No terminals open"},
         {"absent": "Terminal grid"},
-        {"click": "Collapse terminal"}, {"click": "Expand terminal"},
+        {"click": "Background tab"}, {"see": "No active processes"},
+        {"click": "Hide bottom panel"}, {"click": "Terminal tab"},
         {"see": "No terminals open"},
         {"click": "New terminal"}, {"see": "Terminal tab/Terminal 2"},
+        {"click": "Background tab"}, {"click": "Watch Terminal 2"}, {"click": "Terminal grid"},
         *command('echo $$ > restarted.pid; exit 7'),
-        {"see": "Shell exited with code 7"}, {"click": "Restart terminal"},
-        {"see": "Terminal tab/Terminal 2"}, {"absent": "Restart terminal"},
+        {"see": "Shell exited with code 7"}, {"see": "Stop watching Terminal 2"},
+        {"click": "Restart terminal"},
+        {"see": "Stop watching Terminal 2"}, {"absent": "Restart terminal"},
         *command('echo $$ > after-restart.pid; echo ready > after-restart.txt'),
         {"file_text": [str(second / "after-restart.txt"), "ready\n"]},
         {"click": "thread/First shell"}, {"see": "Terminal grid"},
@@ -147,7 +156,7 @@ def check_project_actions(binary, root):
     multiline = "echo first > action.txt\necho second >> action.txt"
     run_window(binary, state, [
         *launch_thread(checkout, "Action project", current=True),
-        {"resize": [1120, 740]}, {"click": "Expand terminal"},
+        {"resize": [1120, 740]}, {"click": "Terminal tab"},
         {"same_line": ["New terminal", "Terminal project actions"]},
         {"right_of": ["New terminal", "Close Terminal 1"]},
         {"right_of": ["Terminal project actions", "New terminal"]},
@@ -158,6 +167,7 @@ def check_project_actions(binary, root):
         {"click": "Run Run"},
         {"file_text": [str(checkout / "unconfirmed.txt"), "unexpected\n"]},
         {"absent": "Prefilled terminal command"},
+        {"see": "Terminal tab/Run · 2"},
         {"click": "Terminal project actions"}, {"click": "Terminal action/Check"},
         {"file_text": [str(checkout / "action.txt"), "first\nsecond\n"]},
         {"click": "Terminal project actions"}, {"click": "Configure project actions"},
@@ -171,7 +181,7 @@ def check_project_actions(binary, root):
 
     run_window(binary, state, [
         *launch_thread(checkout, "Action worktree", branch="action-worktree"),
-        {"click": "Expand terminal"}, {"click": "Run Check"},
+        {"click": "Terminal tab"}, {"click": "Run Check"},
         {"absent": "Prefilled terminal command"},
         {"see": "Shell exited"},
         {"click": "Terminal project actions"}, {"see": "Terminal action/Run project"},
@@ -193,10 +203,10 @@ def check_project_actions(binary, root):
         *add_action("Alternate", "echo alternate > alternate.txt"),
         {"click": "Back to Projects"}, {"click": "Back to Settings"}, {"click": "Back to workspace"},
         *launch_thread(alternate_alias, "Alternate action worktree", branch="alternate-action-worktree"),
-        {"click": "Expand terminal"}, {"see": "Run Alternate"}, {"absent": "Run Check"},
+        {"click": "Terminal tab"}, {"see": "Run Alternate"}, {"absent": "Run Check"},
     ], env)
     run_window(binary, state, [
-        {"click": "Expand terminal"}, {"click": "Run Alternate"},
+        {"click": "Terminal tab"}, {"click": "Run Alternate"},
         {"absent": "Prefilled terminal command"}, {"see": "Shell exited"},
     ], env)
     alternate_output, = (state / "worktrees").glob("*/alternate.txt")

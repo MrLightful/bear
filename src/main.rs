@@ -50,6 +50,7 @@ actions!(
         SaveDocument,
         ToggleConversations,
         ToggleWorkspaceSidebar,
+        ToggleBottomPanel,
         NextWorkspaceTab,
         PreviousWorkspaceTab,
         JumpToLatestMessage,
@@ -193,7 +194,8 @@ fn main() -> Result<()> {
             ),
             KeyBinding::new("secondary-l", FocusMessage, None),
             KeyBinding::new("secondary-b", ToggleConversations, None),
-            KeyBinding::new("secondary-shift-b", ToggleWorkspaceSidebar, None),
+            KeyBinding::new("secondary-alt-b", ToggleWorkspaceSidebar, None),
+            KeyBinding::new("secondary-j", ToggleBottomPanel, None),
             KeyBinding::new("ctrl-tab", NextWorkspaceTab, None),
             KeyBinding::new("ctrl-shift-tab", PreviousWorkspaceTab, None),
             KeyBinding::new("secondary-shift-j", JumpToLatestMessage, None),
@@ -227,6 +229,7 @@ fn main() -> Result<()> {
                 items: vec![
                     MenuItem::action("Toggle Conversations", ToggleConversations),
                     MenuItem::action("Toggle Workspace Sidebar", ToggleWorkspaceSidebar),
+                    MenuItem::action("Toggle Bottom Panel", ToggleBottomPanel),
                     MenuItem::separator(),
                     MenuItem::action("Next Workspace Tab", NextWorkspaceTab),
                     MenuItem::action("Previous Workspace Tab", PreviousWorkspaceTab),
@@ -311,6 +314,7 @@ fn main() -> Result<()> {
             Desktop::toggle_workspace_sidebar,
             cx,
         );
+        desktop_action::<ToggleBottomPanel>(window_handle, Desktop::toggle_bottom_panel, cx);
         desktop_action::<NextWorkspaceTab>(
             window_handle,
             |view, window, cx| {
