@@ -180,13 +180,13 @@ impl Desktop {
                                 root,
                             };
                             checkout
-                                .current_merged_pr_tip()
+                                .current_merged_pr()
                                 .await
-                                .map(|tip| (sequence, tip))
+                                .map(|(tip, pr)| (sequence, tip, pr))
                         })
                         .await
                         .unwrap_or(None);
-                    if let Some((sequence, tip)) = checked_sequence
+                    if let Some((sequence, tip, pr)) = checked_sequence
                         && view
                             .update(cx, |view, cx| {
                                 if view.settings.read(cx).preferences().auto_settle_merged_prs
@@ -207,6 +207,7 @@ impl Desktop {
                                         Action::ArchiveConversation {
                                             merged_tip: Some(tip),
                                         },
+                                        Some(archive::PullRequestLink::from(&pr)),
                                         cx,
                                     );
                                 }

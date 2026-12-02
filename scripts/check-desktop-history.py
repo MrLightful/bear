@@ -172,15 +172,16 @@ def main():
             {"in_lower_half": "section/Archived/1"}, {"absent": "thread/" + first},
             {"hover": "thread/Review my changes"}, {"click": "Archive/Review my changes"},
             {"absent": "section/Ready/1"}, {"in_lower_half": "section/Archived/2"},
+            {"absent": "thread/Review my changes"},
+            {"click": "section/Archived/2"}, {"see": "Archived conversations"},
+            {"see": "thread/" + first}, {"see": "thread/Review my changes"},
             {"hover": "thread/Review my changes"}, {"click": "Reopen/Review my changes"},
-        ], env)
-        run_window(executable, starter_state, [
-            {"click": "section/Archived/1"}, {"click": "thread/" + first},
-            {"see": "Codex/reply " + first}, {"hover": "thread/" + first}, {"click": "Reopen/" + first},
-            {"see": "Ready/" + first + "/Completed"}, {"hover": "thread/" + first}, {"click": "Archive/" + first},
-            {"see": "Archived/" + first + "/Archived"}, *send_message("Continue"),
+            {"see": "section/Archived/1"}, {"see": "Archived conversations"},
+            {"click": "thread/" + first}, {"absent": "Archived conversations"},
+            {"see": "Codex/reply " + first}, *send_message("Continue"),
             {"see": "Codex/reply Continue"}, {"see": "Ready/" + first + "/Completed"},
-            {"absent": "section/Archived/1"},
+            {"click": "section/Archived/0"}, {"see": "Archived conversations"},
+            {"see": "No archived conversations"},
         ], env)
         attachment = checkout / "notes.txt"
         attachment.write_text("attachment fixture")

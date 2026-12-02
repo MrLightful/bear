@@ -4,8 +4,8 @@ use huggler::RunStatus;
 use std::time::Instant;
 
 pub(super) struct ConversationCheckout {
-    root: PathBuf,
-    main_worktree: Option<PathBuf>,
+    pub(super) root: PathBuf,
+    pub(super) main_worktree: Option<PathBuf>,
 }
 
 // Git removes archived checkouts, but Huggler keeps their allocations.
@@ -203,6 +203,18 @@ impl Section {
     }
 }
 
+pub(super) fn is_archived(thread: &ConversationSummary) -> bool {
+    thread.settled && !side_chat::is_side_chat(&thread.id)
+}
+
+fn archive_count_label(count: usize) -> String {
+    match count {
+        0..=999 => count.to_string(),
+        1_000..=999_999 => format!("{}K+", count / 1_000),
+        _ => format!("{}M+", count / 1_000_000),
+    }
+}
+
 fn activity(thread: &ConversationSummary, stashed: bool) -> (Section, &'static str) {
     if thread.needs_approval {
         return (Section::Attention, "Approval requested");
@@ -253,17 +265,19 @@ impl Desktop {
             .filter(|thread| side_chat::needs_attention(thread))
             .filter_map(|thread| side_chat::side_chat_parent(&thread.id))
             .collect();
+        let mut archived_count = 0;
         let mut grouped: HashMap<Section, Vec<_>> = HashMap::new();
         for thread in &self.threads {
             if side_chat::is_side_chat(&thread.id) {
                 continue;
             }
+            archived_count += usize::from(thread.settled);
             // Opening a conversation and queuing its first message publish
             // separate updates. Skip the transient row without a run.
             if thread.status.is_none() && self.pending_first_messages.contains(&thread.id) {
                 continue;
             }
-            let stashed = self.stash.contains(&thread.id);
+            let stashed = !thread.settled && self.stash.contains(&thread.id);
             let side_attention = side_chats_needing_attention.contains(thread.id.0.as_str());
             let (section, status) =
                 if side_attention && !thread.needs_approval && !thread.needs_answer {
@@ -271,6 +285,9 @@ impl Desktop {
                 } else {
                     activity(thread, stashed)
                 };
+            if section == Section::Archived {
+                continue;
+            }
             grouped
                 .entry(section)
                 .or_default()
@@ -281,7 +298,6 @@ impl Desktop {
             Section::Ready,
             Section::Working,
             Section::Stash,
-            Section::Archived,
         ] {
             // Keep the space above the lower groups even when Working is empty.
             if section == Section::Working {
@@ -365,17 +381,55 @@ impl Desktop {
                 );
             list = list.child(group);
         }
-        list
+        let count = archive_count_label(archived_count);
+        list.child(
+            control!(
+                format!("section/Archived/{count}"),
+                Button::new("open-archive")
+                    .w_full()
+                    .small()
+                    .compact()
+                    .ghost()
+                    .justify_start()
+                    .selected(self.show_archive)
+                    .child(
+                        h_flex()
+                            .w(px(width - 37.))
+                            .gap_1p5()
+                            .child(Section::Archived.icon(cx))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!("Archived ({count})")),
+                            )
+                            .child(
+                                Icon::new(IconName::ChevronRight)
+                                    .xsmall()
+                                    .text_color(cx.theme().muted_foreground),
+                            ),
+                    )
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.open_archive(window, cx);
+                    })),
+            )
+            .flex_shrink_0(),
+        )
     }
 
     pub(super) fn load_sidebar_checkouts(&mut self, cx: &mut Context<Self>) {
         if self.sidebar_checkout_lookup.is_some()
-            || !self
-                .settings
-                .read(cx)
-                .saved_projects()
-                .iter()
-                .any(|project| project.icon.is_some())
+            || (!self.show_archive
+                && !self
+                    .settings
+                    .read(cx)
+                    .saved_projects()
+                    .iter()
+                    .any(|project| project.icon.is_some()))
         {
             return;
         }
@@ -583,7 +637,7 @@ impl Desktop {
                     } else {
                         Action::ArchiveConversation { merged_tip: None }
                     };
-                    view.dispatch_archive_action(target.clone(), action, cx);
+                    view.dispatch_archive_action(target.clone(), action, None, cx);
                 }))
         );
         control!(
@@ -614,5 +668,24 @@ impl Desktop {
                     view.report(result, cx);
                 })),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::archive_count_label;
+
+    #[test]
+    fn archive_count_is_exact_below_a_thousand_and_compact_above() {
+        for (count, label) in [
+            (0, "0"),
+            (999, "999"),
+            (1_000, "1K+"),
+            (1_999, "1K+"),
+            (2_000, "2K+"),
+            (1_000_000, "1M+"),
+        ] {
+            assert_eq!(archive_count_label(count), label);
+        }
     }
 }

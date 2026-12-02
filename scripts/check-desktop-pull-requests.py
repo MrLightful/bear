@@ -242,6 +242,8 @@ def check(binary, *, settlement_only=False):
         }
 
         if settlement_only:
+            (checkout / "unstaged.txt").write_text("Updated content\nNew line\n")
+            git("add", "unstaged.txt")
             pr["headRefOid"] = commit("Review settlement")
             git("branch", "other-topic")
             check_settlement(binary, state, checkout, env, fixture, pr)
@@ -481,6 +483,9 @@ def check_settlement(binary, state, checkout, env, fixture, pr):
     assert_settled(False)
     show(merged, {"see": "section/Archived/2"})
     assert_settled(True)
+    show(merged, {"click": "section/Archived/2"}, {"see": "Archived conversations"},
+         {"see": "archived-changes/Some((2, 1))"}, {"see": "archived-project/repository"},
+         {"click": "archived-pr/12"}, {"opened_url": pr["url"]})
     show(pr, {"click": "Settings"}, {"click": "General"},
          {"click": "Auto-archive merged PRs"})
     assert json.loads(preferences.read_text())["autoSettleMergedPrs"] is False

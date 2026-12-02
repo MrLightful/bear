@@ -435,6 +435,7 @@ impl Desktop {
                 skills
             })
         });
+        self.show_archive = false;
         self.show_skills = true;
         skills.read(cx).focus(window, cx);
         cx.notify();

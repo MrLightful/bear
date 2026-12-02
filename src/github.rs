@@ -274,7 +274,7 @@ impl PullRequestTarget {
 
 impl Checkout {
     /// Recheck the local checkout after the network lookup before applying policy.
-    pub async fn current_merged_pr_tip(&self) -> Option<String> {
+    pub async fn current_merged_pr(&self) -> Option<(String, PullRequest)> {
         let Status::Found { branch, pr, .. } = self.status().await else {
             return None;
         };
@@ -282,7 +282,7 @@ impl Checkout {
             && pr.head_commit() == branch.local_oid
             && git::has_uncommitted_changes(&self.root).is_ok_and(|dirty| !dirty)
             && git::github_branch(&self.root).is_ok_and(|current| current.same_target(&branch)))
-        .then_some(branch.local_oid)
+        .then_some((branch.local_oid, *pr))
     }
 
     pub async fn status(&self) -> Status {

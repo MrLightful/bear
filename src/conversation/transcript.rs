@@ -524,6 +524,7 @@ impl Desktop {
                         view.dispatch_archive_action(
                             id.clone(),
                             Action::SetSettled { settled: false },
+                            None,
                             cx,
                         );
                     }))
