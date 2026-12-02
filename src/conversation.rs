@@ -293,9 +293,9 @@ impl Desktop {
             window,
             move |view: &mut Self, _, event, window, cx| {
                 match event {
-                    SettingsEvent::DeleteProject(id) => view.delete_project(&id, window, cx),
+                    SettingsEvent::DeleteProject(id) => view.delete_project(id, window, cx),
                     SettingsEvent::ProjectArchived(id) => {
-                        view.hide_archived_project(&id, window, cx)
+                        view.hide_archived_project(id, window, cx)
                     }
                     SettingsEvent::NewProjectConversation(id) => {
                         view.new_conversation(false, window, cx);

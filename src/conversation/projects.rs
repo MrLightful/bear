@@ -329,18 +329,16 @@ impl Desktop {
                 } else if is_owned_scratch(scratch_root, &root, &thread.id)
                     && launch_workspace::worktree_repositories(&state, &thread.id, &root)
                         .is_none_or(|repositories| repositories.is_empty())
-                {
-                    if root.is_dir()
-                        && !root.join(".git").try_exists()?
-                        && !fs::read_dir(&root)?.any(|entry| {
-                            entry.map_or(true, |entry| {
-                                entry.path().is_dir()
-                                    && entry.path().join(".git").try_exists().unwrap_or(true)
-                            })
+                    && root.is_dir()
+                    && !root.join(".git").try_exists()?
+                    && !fs::read_dir(&root)?.any(|entry| {
+                        entry.map_or(true, |entry| {
+                            entry.path().is_dir()
+                                && entry.path().join(".git").try_exists().unwrap_or(true)
                         })
-                    {
-                        scratch.push(root);
-                    }
+                    })
+                {
+                    scratch.push(root);
                 }
             }
             scratch.retain(|root| !other_roots.contains(root));
