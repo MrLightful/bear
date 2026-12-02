@@ -121,20 +121,28 @@ pub(super) fn visible_rows(
     repository: &ReviewRepository,
     selected: Option<ChangeScope>,
     approvals: &Approvals,
-) -> Result<Vec<ReviewRow>> {
+) -> Result<(Vec<ReviewRow>, Option<usize>)> {
+    let mut changed_file_count = None;
     let mut pending = Vec::new();
     let mut approved = Vec::new();
     let mut approved_paths = BTreeSet::<PathBuf>::new();
 
     for scope in [ChangeScope::All, ChangeScope::Uncommitted] {
         let is_selected = selected == Some(scope);
-        if !is_selected && !approvals.values().any(|mark| mark.scope == scope) {
+        let needed_for_rows = is_selected || approvals.values().any(|mark| mark.scope == scope);
+        if scope != ChangeScope::All && !needed_for_rows {
             continue;
         }
         let snapshot = match repository.snapshot(root, scope) {
-            Err(_) if selected.is_some() && !is_selected => continue,
+            Err(_) if !needed_for_rows || (selected.is_some() && !is_selected) => continue,
             result => result?,
         };
+        if scope == ChangeScope::All {
+            changed_file_count = Some(snapshot.files.len());
+        }
+        if !needed_for_rows {
+            continue;
+        }
         for row in snapshot.into_rows(repository, scope) {
             let is_approved = approvals
                 .get(&path_key(&row.workspace_path))
@@ -157,8 +165,8 @@ pub(super) fn visible_rows(
 
     if selected.is_none() {
         approved.sort_unstable_by(|a, b| a.file.path.as_os_str().cmp(b.file.path.as_os_str()));
-        return Ok(approved);
+        return Ok((approved, changed_file_count));
     }
     pending.retain(|row| !approved_paths.contains(&row.workspace_path));
-    Ok(pending)
+    Ok((pending, changed_file_count))
 }
