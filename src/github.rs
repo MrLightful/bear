@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use huggler::{
     Huggler, ThreadId,
     repository::{
-        Driver, RepositoryClient,
+        AgentRepositoryAccess, Binding, Driver, RepositoryClient,
         github::{
             BranchPullRequests, MergeMethod, PullRequest, PullRequestState, PullRequestUpdate,
         },
@@ -19,6 +19,42 @@ use std::{
     time::Duration,
 };
 use tokio::process::Command;
+
+pub(crate) struct AgentGitHubAccess(pub tokio::runtime::Handle);
+
+impl AgentRepositoryAccess for AgentGitHubAccess {
+    fn authorization(&self, binding: &Binding) -> huggler::Result<Option<String>> {
+        let origin = url::Url::parse(&github_api_origin())
+            .expect("valid GitHub API URL")
+            .origin()
+            .ascii_serialization();
+        if binding.driver != Driver::GitHub || binding.origin != origin {
+            return Err(huggler::Error::Forbidden);
+        }
+        // Huggler calls this hook on a blocking worker.
+        self.0
+            .block_on(github_authorization())
+            .map(Some)
+            .map_err(|_| huggler::Error::LoginRequired)
+    }
+}
+
+pub(crate) fn bind_agent_repositories<'a>(
+    runtime: &Huggler,
+    thread: &ThreadId,
+    checkouts: impl IntoIterator<Item = &'a Path>,
+) {
+    let origin = github_api_origin();
+    for checkout in checkouts {
+        if git::checkout_root(checkout).is_ok_and(|root| root == checkout)
+            && let Ok(repository) = git::checkout_github_repository(checkout)
+            && let Err(error) =
+                runtime.bind_thread_repository(thread, Driver::GitHub, &origin, &repository)
+        {
+            eprintln!("Could not register GitHub repository for agent tools: {error}");
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {

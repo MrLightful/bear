@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Drive the native PR actions with a local GitHub fixture and a scripted Codex peer."""
-from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import json
 import sqlite3
 from pathlib import Path
@@ -13,7 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs, urlsplit
 
-from desktop_check import ROOT, isolated_env, launch_thread, run_window, send_message
+from desktop_check import ROOT, isolated_env, launch_thread, local_http_server, run_window, send_message
 
 
 GH = """#!/usr/bin/env python3
@@ -205,19 +204,10 @@ def create_pr(fixture, payload):
     return {"number": scenario["pr"]["number"]}, 201
 
 
-@contextmanager
 def github_api(fixture):
-    with ThreadingHTTPServer(("127.0.0.1", 0), GitHubHandler) as server:
-        server.fixture = fixture
-        server.lock = threading.Lock()
-        server.settlement_barrier = threading.Barrier(2)
-        thread = threading.Thread(target=server.serve_forever)
-        thread.start()
-        try:
-            yield f"http://127.0.0.1:{server.server_port}"
-        finally:
-            server.shutdown()
-            thread.join()
+    return local_http_server(
+        GitHubHandler, fixture=fixture, lock=threading.Lock(), settlement_barrier=threading.Barrier(2),
+    )
 
 
 def check(binary, *, settlement_only=False, references_only=False, overview_only=False):

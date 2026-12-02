@@ -109,6 +109,7 @@ struct ConversationError {
 
 struct Workspace {
     root: PathBuf,
+    agent_repositories_pending: bool,
     main_worktree: Option<PathBuf>,
     worktree_initialized: bool,
     files: Entity<FileTree>,
@@ -915,11 +916,26 @@ impl Desktop {
     ) -> huggler::Result<()> {
         if !self.workspaces.contains_key(id) {
             let root = self.runtime.thread_checkout(id)?;
-            let repositories = launch_workspace::worktree_repositories(
-                self.selection_file.parent().expect("state directory"),
-                id,
-                &root,
-            );
+            let state = self.selection_file.parent().expect("state directory");
+            let repositories = launch_workspace::worktree_repositories(state, id, &root);
+            let runtime = self.runtime.clone();
+            let thread = id.clone();
+            let checkout = root.clone();
+            let state = state.to_owned();
+            let registration = cx.background_spawn(async move {
+                launch_workspace::bind_workspace_repositories(&runtime, &thread, &state, &checkout);
+            });
+            let thread = id.clone();
+            cx.spawn(async move |view, cx| {
+                registration.await;
+                let _ = view.update(cx, |view, cx| {
+                    if let Some(workspace) = view.workspaces.get_mut(&thread) {
+                        workspace.agent_repositories_pending = false;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
             let worktree_initialized = repositories.is_some();
             let approvals_file = self.selection_file.with_file_name("file-approvals.json");
             let changes = cx.new(|cx| {
@@ -1018,6 +1034,7 @@ impl Desktop {
                 id.clone(),
                 Workspace {
                     root,
+                    agent_repositories_pending: true,
                     main_worktree: None,
                     worktree_initialized,
                     files,
@@ -1431,11 +1448,17 @@ impl Desktop {
         let executor = self.executor.clone();
         let launch = cx.background_spawn(async move {
             let generate_title = title_provider.is_some();
-            let send = |checkout: Option<&Path>| -> huggler::Result<()> {
+            let send = |checkout: Option<&Path>, generate_title: bool| -> huggler::Result<()> {
+                if let Some(checkout) = checkout {
+                    launch_workspace::bind_workspace_repositories(
+                        &runtime, &thread, &state, checkout,
+                    );
+                }
                 let Some(action) = first_message else {
                     return Ok(());
                 };
-                let title_job = title_provider.zip(checkout).and_then(|(provider, checkout)| {
+                let title_checkout = checkout.filter(|_| generate_title);
+                let title_job = title_provider.zip(title_checkout).and_then(|(provider, checkout)| {
                     let expected = runtime.thread_title(&thread).ok()?;
                     if expected.as_str() != name {
                         return None;
@@ -1467,16 +1490,12 @@ impl Desktop {
             if saved_draft.is_some() && backlog::has_draft_conversation(&runtime, &thread)? {
                 // A previously accepted enqueue can replay its receipt. Only
                 // generate here if the first enqueue never created a run.
-                let checkout = if generate_title
+                let root = runtime.thread_checkout(&thread).ok();
+                let generate_title = generate_title
                     && runtime
                         .detail(&thread, None, "", 1)
-                        .is_ok_and(|detail| detail.latest_run.is_none())
-                {
-                    runtime.thread_checkout(&thread).ok()
-                } else {
-                    None
-                };
-                return Ok((send(checkout.as_deref()), None, None));
+                        .is_ok_and(|detail| detail.latest_run.is_none());
+                return Ok((send(root.as_deref(), generate_title), None, None));
             }
             if saved_draft.is_some() && workspace_mode == WorkspaceMode::Worktree {
                 let _ = report_stage.send(Some(WorktreeStage::ResolveBase));
@@ -1514,7 +1533,7 @@ impl Desktop {
                     return Err(workspace.cleanup(error.into()));
                 }
                 return Ok((
-                    send(Some(&workspace.project.root)),
+                    send(Some(&workspace.project.root), generate_title),
                     Some((workspace.project.root, primary.clone())),
                     None,
                 ));
@@ -1570,7 +1589,7 @@ impl Desktop {
                     error
                 });
             }
-            let sent = send(Some(&project.root));
+            let sent = send(Some(&project.root), generate_title);
             // A saved linked checkout can define its own actions. Git only reports
             // the repository's main checkout from the newly allocated worktree.
             let worktree_project = (allocated
@@ -1708,8 +1727,9 @@ impl Desktop {
             return Ok(());
         };
         let text = self.prompt.read(cx).value().to_string();
-        let attachments = &self.workspaces[&thread.id].attachments;
-        if attachments.loading {
+        let workspace = &self.workspaces[&thread.id];
+        let attachments = &workspace.attachments;
+        if workspace.agent_repositories_pending || attachments.loading {
             return Ok(());
         }
         if text.trim().is_empty() && attachments.is_empty(&text) {
@@ -2362,7 +2382,7 @@ impl Desktop {
             "send",
             format!("{action} ({})", preferences.send_shortcut.label()),
         )
-        .disabled(empty_draft)
+        .disabled(empty_draft || workspace.agent_repositories_pending)
         .on_click(cx.listener(|view, _, window, cx| {
             let result = view.send(window, cx);
             view.report(result, cx);
