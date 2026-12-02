@@ -136,7 +136,7 @@ impl Desktop {
         )
     }
 
-    fn launch_project_action(
+    pub(super) fn launch_project_action(
         &mut self,
         thread: &ThreadId,
         action: &ProjectAction,
@@ -151,7 +151,15 @@ impl Desktop {
             return;
         }
         if !action.command.trim().is_empty() && !action.command.contains('\0') {
-            self.open_terminal(thread, TerminalLaunch::Action(&action.command), window, cx);
+            self.open_terminal(
+                thread,
+                TerminalLaunch::Action {
+                    name: &action.name,
+                    command: &action.command,
+                },
+                window,
+                cx,
+            );
         }
     }
 }

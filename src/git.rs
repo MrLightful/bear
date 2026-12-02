@@ -130,6 +130,11 @@ pub fn checkout_root(path: &Path) -> Result<PathBuf> {
     file_path(output.strip_suffix(b"\n").unwrap_or(&output))
 }
 
+pub(crate) fn checkout_branch(root: &Path) -> Option<String> {
+    let output = execute(git(root).args(["symbolic-ref", "--quiet", "--short", "HEAD"])).ok()?;
+    Some(std::str::from_utf8(&output).ok()?.trim_end().to_owned())
+}
+
 pub(crate) fn worktree_head(root: &Path) -> Result<String> {
     let commit = execute(git(root).args(["rev-parse", "--verify", "HEAD^{commit}"]))?;
     Ok(std::str::from_utf8(&commit)?.trim_end().to_owned())

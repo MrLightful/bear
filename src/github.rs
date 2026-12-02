@@ -625,7 +625,7 @@ fn select_pull_request(
     }
 }
 
-fn github_api_origin() -> String {
+pub(crate) fn github_api_origin() -> String {
     #[cfg(all(feature = "qualification", target_os = "macos"))]
     if std::env::var_os("HUGGLER_UI_SCRIPT").is_some()
         && let Ok(origin) = std::env::var("HUGGLER_QUALIFICATION_GITHUB_API")

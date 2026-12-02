@@ -23,12 +23,13 @@ pub(super) struct TerminalPane {
 struct TerminalTab {
     id: usize,
     shell: Result<Entity<TerminalView>, String>,
+    name: Option<String>,
 }
 
 pub(super) enum TerminalLaunch<'a> {
     Shell,
     Restart(usize),
-    Action(&'a str),
+    Action { name: &'a str, command: &'a str },
 }
 
 #[derive(Clone)]
@@ -50,6 +51,47 @@ impl TerminalPane {
                 .as_ref()
                 .is_ok_and(|terminal| terminal.read(cx).is_running())
         })
+    }
+
+    pub(super) fn running_rows(&self, thread: &ThreadId, cx: &Context<Desktop>) -> Vec<AnyElement> {
+        self.tabs
+            .iter()
+            .filter(|tab| {
+                tab.shell
+                    .as_ref()
+                    .is_ok_and(|terminal| terminal.read(cx).is_running())
+            })
+            .map(|tab| {
+                let thread = thread.clone();
+                let id = tab.id;
+                let name = tab.name.clone().unwrap_or_else(|| format!("Terminal {id}"));
+                control!(
+                    format!("Show terminal/{name}"),
+                    Button::new(("overview-terminal", id))
+                        .small()
+                        .compact()
+                        .ghost()
+                        .w_full()
+                        .justify_start()
+                        .icon(IconName::SquareTerminal)
+                        .tooltip(format!("Show {name}"))
+                        .child(label(name).min_w_0().truncate())
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            let Some(workspace) = view.workspaces.get_mut(&thread) else {
+                                return;
+                            };
+                            let pane = &mut workspace.terminal;
+                            if let Some(index) = pane.index_of(id) {
+                                pane.open = true;
+                                pane.select(index);
+                                pane.focus_active(window, cx);
+                                cx.notify();
+                            }
+                        }))
+                )
+                .into_any_element()
+            })
+            .collect()
     }
 
     pub(super) fn is_focused(&self, window: &Window, cx: &App) -> bool {
@@ -109,9 +151,9 @@ impl Desktop {
         } else {
             None
         };
-        let command = match launch {
-            TerminalLaunch::Action(command) => Some(command),
-            _ => None,
+        let (name, command) = match launch {
+            TerminalLaunch::Action { name, command } => (Some(name.to_owned()), Some(command)),
+            _ => (None, None),
         };
         let shell = TerminalView::start(&self.runtime, &workspace.root, command, window, cx)
             .map_err(|error| format!("{error:#}"));
@@ -120,13 +162,18 @@ impl Desktop {
                 .detach();
         }
         let index = if let Some(index) = replace {
-            pane.tabs[index].shell = shell;
+            pane.tabs[index] = TerminalTab {
+                id: pane.tabs[index].id,
+                shell,
+                name,
+            };
             index
         } else {
             pane.next_id += 1;
             pane.tabs.push(TerminalTab {
                 id: pane.next_id,
                 shell,
+                name,
             });
             pane.tabs.len() - 1
         };
