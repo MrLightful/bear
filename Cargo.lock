@@ -2948,7 +2948,7 @@ checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 [[package]]
 name = "huggler"
 version = "0.0.1"
-source = "git+https://github.com/MrLightful/huggler.git?rev=abeea9f5c322a30f6a67749b04bae55c5ae40a08#abeea9f5c322a30f6a67749b04bae55c5ae40a08"
+source = "git+https://github.com/MrLightful/huggler.git?rev=34d1cb40bf77a8f09dc2e14c4b6b5489aeaee099#34d1cb40bf77a8f09dc2e14c4b6b5489aeaee099"
 dependencies = [
  "axum",
  "base64 0.22.1",

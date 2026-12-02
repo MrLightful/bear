@@ -1,16 +1,33 @@
 """Shared controls for installed macOS desktop checks."""
+from contextlib import contextmanager
+from http.server import ThreadingHTTPServer
 import importlib.util
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import threading
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("installer", ROOT / "scripts/install-desktop.py")
 installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
+
+
+@contextmanager
+def local_http_server(handler, **attributes):
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        for name, value in attributes.items():
+            setattr(server, name, value)
+        worker = threading.Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            worker.join()
 
 
 def install_check(app):

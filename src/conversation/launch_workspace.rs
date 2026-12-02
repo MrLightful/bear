@@ -92,6 +92,28 @@ pub(super) fn worktree_repositories(
     }
 }
 
+pub(super) fn bind_workspace_repositories(
+    runtime: &Huggler,
+    thread: &ThreadId,
+    state: &Path,
+    root: &Path,
+) {
+    let repositories = worktree_repositories(state, thread, root).unwrap_or_default();
+    if repositories.is_empty() {
+        crate::github::bind_agent_repositories(runtime, thread, [root]);
+    } else {
+        let checkouts: Vec<_> = repositories
+            .iter()
+            .filter_map(|repository| repository.checkout(root).ok())
+            .collect();
+        crate::github::bind_agent_repositories(
+            runtime,
+            thread,
+            checkouts.iter().map(PathBuf::as_path),
+        );
+    }
+}
+
 fn worktree_record(state: &Path, thread: &ThreadId) -> anyhow::Result<PathBuf> {
     let id = Uuid::parse_str(&thread.0)?;
     Ok(state.join("worktree-history").join(format!("{id}.json")))

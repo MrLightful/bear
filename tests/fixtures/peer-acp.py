@@ -155,7 +155,40 @@ for line in sys.stdin:
             finish(request["reference"] or request["state"])
             continue
         assert {"thread_list", "thread_send"} <= {t["name"] for t in tools}
-        if text.startswith("Use the huggler"):
+        if text == "Exercise Bear management tools":
+            project = call("project_read")
+            assert project["root"] == str(Path.cwd())
+            status = call("worktree_status")
+            assert status["checkoutPath"] == str(Path.cwd())
+            assert any(tree["isCurrent"] for tree in call("worktree_list")["worktrees"])
+            assert call("project_refs", kind="local")["refs"][0]["name"] == "refs/heads/main"
+            history = call("thread_read")
+            rename = dict(action="rename", title="Managed Author",
+                          expectedRevision=history["titleRevision"], clientRequestId="rename")
+            renamed = call("thread_update", **rename)
+            assert renamed["titleRevision"] > history["titleRevision"]
+            launch = dict(title="Independent Conversation",
+                          workspaceStrategy={"type": "worktree", "branch": "mcp-managed"},
+                          prompt="Report the managed checkout", clientRequestId="launch")
+            receipt = call("thread_launch", **launch)
+            assert receipt["checkoutPath"] != str(Path.cwd())
+            assert receipt["branch"] == "mcp-managed"
+            assert call("thread_launch", **launch) == receipt
+            target = {"threadId": receipt["threadId"]}
+            assert call("thread_wait", **target, runId=receipt["runId"],
+                        timeoutMs=4000)["status"] == "completed"
+            reply = call("thread_read", **target)["messages"][0]["message"]["text"]
+            assert reply == receipt["checkoutPath"]
+            matches = call("thread_search", query=launch["title"])["matches"]
+            assert any(hit["threadId"] == receipt["threadId"] for hit in matches)
+            repository, = call("repository_list")["repositories"]
+            assert repository["repository"] == "fixture/project"
+            issue = call("issue_read", number=12)["issue"]
+            assert issue["title"] == "Fixture issue"
+            finish("Verified Bear management tools")
+        elif text == "Report the managed checkout":
+            finish(str(Path.cwd()))
+        elif text.startswith("Use the huggler"):
             peers = call("thread_list")["threads"]
             assert [t["id"] for t in peers] == ["reviewer"]
             assert deliver("outside", "review-1", "unreachable")["code"] == "forbidden"

@@ -138,6 +138,9 @@ fn main() -> Result<()> {
     }
     prefs.configure_providers(&mut options, &state)?;
     let executor = tokio::runtime::Runtime::new()?;
+    options.agent_repository_access = Some(Arc::new(github::AgentGitHubAccess(
+        executor.handle().clone(),
+    )));
     let runtime = Arc::new(executor.block_on(Huggler::open(options))?);
     let cleanup_runtime = runtime.clone();
     let cleanup_state = paths.state_dir();
