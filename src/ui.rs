@@ -7,6 +7,8 @@ use gpui_component::{
 };
 use std::{path::PathBuf, rc::Rc};
 
+pub(crate) const INLINE_CHIP_RADIUS: Pixels = px(5.);
+
 pub(crate) fn init_theme(cx: &mut App) {
     let theme = Theme::global_mut(cx);
     let dark = &mut Rc::make_mut(&mut theme.dark_theme).colors;

@@ -20,6 +20,8 @@ pub struct TextViewStyle {
     pub highlight_theme: Arc<HighlightTheme>,
     /// The style refinement for code blocks.
     pub code_block: StyleRefinement,
+    /// Corner radius for inline code backgrounds.
+    pub inline_code_radius: Pixels,
     pub is_dark: bool,
 }
 
@@ -28,6 +30,7 @@ impl PartialEq for TextViewStyle {
         self.paragraph_gap == other.paragraph_gap
             && self.heading_base_font_size == other.heading_base_font_size
             && self.highlight_theme == other.highlight_theme
+            && self.inline_code_radius == other.inline_code_radius
     }
 }
 
@@ -39,6 +42,7 @@ impl Default for TextViewStyle {
             heading_font_size: None,
             highlight_theme: HighlightTheme::default_light().clone(),
             code_block: StyleRefinement::default(),
+            inline_code_radius: px(0.),
             is_dark: false,
         }
     }

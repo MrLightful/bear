@@ -322,6 +322,7 @@ impl MarkdownBlock<'_> {
         };
         let style = TextViewStyle {
             highlight_theme: cx.theme().highlight_theme.clone(),
+            inline_code_radius: crate::ui::INLINE_CHIP_RADIUS,
             is_dark: cx.theme().mode.is_dark(),
             ..Default::default()
         }

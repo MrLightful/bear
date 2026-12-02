@@ -128,7 +128,7 @@ fn inline_chip(
     Button::new(id)
         .xsmall()
         .outline()
-        .rounded(px(5.))
+        .rounded(crate::ui::INLINE_CHIP_RADIUS)
         .px(rems(CHIP_SIDE_PADDING))
         .cursor_pointer()
         .child(icon)
