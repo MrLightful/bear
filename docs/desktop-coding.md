@@ -96,6 +96,8 @@ With a local provider that supports Bear’s agent tools, open **Project access*
 
 Click **MCP server status** beside the attachment and send buttons in **First message** or **Message**. The popover shows the provider's tool counts, authentication requirements and connection errors. Use **Refresh MCP status** to check again.
 
+To set a checkout-specific override, open **Settings → Projects**, choose the project, and select **MCP** beside **Repositories**. Choose a Codex instance and a checkout. Each server shows its effective state and source alongside its project override. Select **Enable** or **Disable** to save an override, or **Inherit** to remove it. User-wide Codex MCP settings are under **Settings → Providers → Codex → MCP servers**.
+
 On macOS, in the MCP status popover, click a Codex server marked **Needs auth** to run `codex mcp login` for that server immediately. Bear uses the selected provider instance’s executable, arguments, and environment. Login opens in the conversation’s terminal, or a separate terminal window before a conversation is open. Refresh MCP status after completing authentication.
 
 | Harness and transport | Status coverage |

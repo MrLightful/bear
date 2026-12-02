@@ -999,7 +999,23 @@ impl Settings {
     fn project_repositories(&self, project: &SavedProject, cx: &Context<Self>) -> Div {
         v_flex()
             .gap_2()
-            .child(section_title("Repositories"))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .gap_2()
+                    .child(section_title("Repositories"))
+                    .when(!project.repositories.is_empty(), |row| {
+                        row.child(control!(
+                            "Project MCP settings",
+                            Button::new("open-project-mcp")
+                                .small()
+                                .label("MCP")
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    view.show_page(Page::ProjectMcp, window, cx);
+                                }))
+                        ))
+                    }),
+            )
             .child(settings_group(cx)
                 .when(project.repositories.is_empty(), |group| {
                     group.child(hint("No repositories attached.", cx).px_3().py_2())
