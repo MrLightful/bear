@@ -15,6 +15,9 @@ from urllib.parse import parse_qs, urlsplit
 from desktop_check import ROOT, isolated_env, launch_thread, local_http_server, run_window, send_message
 
 
+DRAFT_TITLE = "Share the workers and the metadata across conversation worktrees"
+
+
 GH = """#!/usr/bin/env python3
 import json
 import os
@@ -131,14 +134,25 @@ class GitHubHandler(BaseHTTPRequestHandler):
         assert self.headers["Authorization"] == "Bearer fixture-token"
         url = urlsplit(self.path)
         next_page = False
-        if url.path == "/repos/fixture/project/pulls/25":
+        head_sha = "a" * 40
+        first = {"number": 12, "title": "Fixture open reference", "state": "open",
+                 "draft": False, "head": {"sha": head_sha}}
+        second = {"number": 13, "title": DRAFT_TITLE, "state": "open", "draft": True}
+        if url.path == f"/repos/fixture/project/commits/{head_sha}/check-runs":
+            query = parse_qs(url.query)
+            assert query["filter"] == ["latest"]
+            next_page = query["page"] == ["1"]
+            requests = {"check_runs": [{"conclusion": "success" if next_page else None}]}
+        elif url.path == "/repos/fixture/project/pulls/12":
+            requests = dict(first, additions=898, deletions=999)
+        elif url.path == "/repos/fixture/project/pulls/13":
+            requests = dict(second, additions=12, deletions=4)
+        elif url.path == "/repos/fixture/project/pulls/25":
             requests = {"number": 25, "title": "Fixture merged reference", "state": "closed",
                         "draft": False, "merged_at": "2025-01-01T00:00:00Z"}
         else:
             assert url.path == "/repos/fixture/project/pulls"
             query = parse_qs(url.query)
-            first = {"number": 12, "title": "Fixture open reference", "state": "open", "draft": False}
-            second = {"number": 13, "title": "Second review PR", "state": "open", "draft": True}
             unrelated = {"number": 90, "title": "Unrelated PR", "state": "open", "draft": False}
             head = query.get("head")
             if head == ["fixture:review"]:
@@ -154,7 +168,7 @@ class GitHubHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         if next_page:
-            self.send_header("Link", '</repos/fixture/project/pulls?page=2>; rel="next"')
+            self.send_header("Link", f'<{url.path}?page=2>; rel="next"')
         self.end_headers()
         self.wfile.write(data)
 
@@ -496,13 +510,13 @@ def check_overview(binary, state, checkout, env, fixture):
         *send_message("Inspect [#25](https://github.com/fixture/project/pull/25) please."),
         {"see": "Open in"},
         {"see": "#12 Fixture open reference"},
-        {"see": "#13 Second review PR"},
+        {"see": f"#13 {DRAFT_TITLE}"},
         {"see": "#25 Fixture merged reference"},
         {"absent": "#90 Unrelated PR"},
-        {"click": "#13 Second review PR"},
+        {"click": f"#13 {DRAFT_TITLE}"},
         {"opened_url": "https://github.com/fixture/project/pull/13"},
         *launch_thread(checkout, "Another conversation", current=True),
-        {"see": "#13 Second review PR"},
+        {"see": f"#13 {DRAFT_TITLE}"},
         {"absent": "#25 Fixture merged reference"},
         {"click": "Open in"}, {"see": "Open workspace in Finder"},
         {"see": "Open workspace in Terminal"}, {"see": "Open workspace in VS Code"},

@@ -28,6 +28,33 @@ struct PullRequest {
     state: String,
     draft: bool,
     merged_at: Option<String>,
+    additions: Option<u64>,
+    deletions: Option<u64>,
+    head: Option<PullRequestHead>,
+    #[serde(skip)]
+    checks: CheckSummary,
+}
+
+#[derive(Deserialize, PartialEq)]
+struct PullRequestHead {
+    sha: String,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+struct CheckSummary {
+    passed: usize,
+    total: usize,
+    failed: bool,
+}
+
+#[derive(Deserialize)]
+struct CheckRuns {
+    check_runs: Vec<CheckRun>,
+}
+
+#[derive(Deserialize)]
+struct CheckRun {
+    conclusion: Option<String>,
 }
 
 impl PullRequest {
@@ -102,13 +129,7 @@ async fn branch_pull_requests(
             .send()
             .await?
             .error_for_status()?;
-        let has_next = response
-            .headers()
-            .get(reqwest::header::LINK)
-            .is_some_and(|link| {
-                link.to_str()
-                    .is_ok_and(|link| link.contains("rel=\"next\""))
-            });
+        let has_next = has_next_page(&response);
         let mut items = serde_json::from_slice::<Vec<PullRequest>>(&response.bytes().await?)?;
         requests.append(&mut items);
         if !has_next {
@@ -116,6 +137,71 @@ async fn branch_pull_requests(
         }
     }
     Ok(requests)
+}
+
+fn has_next_page(response: &reqwest::Response) -> bool {
+    response
+        .headers()
+        .get(reqwest::header::LINK)
+        .and_then(|link| link.to_str().ok())
+        .is_some_and(|link| link.contains("rel=\"next\""))
+}
+
+async fn pull_request_detail(
+    client: &reqwest::Client,
+    authorization: &str,
+    repository_url: &str,
+    number: u64,
+) -> anyhow::Result<PullRequest> {
+    let response = client
+        .get(format!("{repository_url}/pulls/{number}"))
+        .header(reqwest::header::AUTHORIZATION, authorization)
+        .send()
+        .await?
+        .error_for_status()?;
+    let pr = serde_json::from_slice::<PullRequest>(&response.bytes().await?)?;
+    anyhow::ensure!(pr.number == number);
+    Ok(pr)
+}
+
+async fn pull_request_checks(
+    client: &reqwest::Client,
+    authorization: &str,
+    repository_url: &str,
+    head: &PullRequestHead,
+) -> anyhow::Result<CheckSummary> {
+    anyhow::ensure!(head.sha.len() == 40 && head.sha.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    let url = format!("{repository_url}/commits/{}/check-runs", head.sha);
+    let mut summary = CheckSummary::default();
+    for page in 1.. {
+        let response = client
+            .get(&url)
+            .header(reqwest::header::AUTHORIZATION, authorization)
+            .query(&[
+                ("filter", "latest"),
+                ("per_page", "100"),
+                ("page", &page.to_string()),
+            ])
+            .send()
+            .await?
+            .error_for_status()?;
+        let has_next = has_next_page(&response);
+        let runs = serde_json::from_slice::<CheckRuns>(&response.bytes().await?)?;
+        summary.total += runs.check_runs.len();
+        for run in runs.check_runs {
+            match run.conclusion.as_deref() {
+                Some("success") => summary.passed += 1,
+                Some("failure" | "timed_out" | "action_required" | "startup_failure") => {
+                    summary.failed = true;
+                }
+                _ => {}
+            }
+        }
+        if !has_next {
+            break;
+        }
+    }
+    Ok(summary)
 }
 
 async fn load_pull_requests(
@@ -162,27 +248,32 @@ async fn load_pull_requests(
                     Err(_) => load_failed = true,
                 }
             }
-            for number in scope.numbers {
-                if requests.contains_key(&number) {
-                    continue;
-                }
-                let result = async {
-                    let response = client
-                        .get(format!("{origin}/repos/{name}/pulls/{number}"))
-                        .header(reqwest::header::AUTHORIZATION, &authorization)
-                        .send()
-                        .await?
-                        .error_for_status()?;
-                    let pr = serde_json::from_slice::<PullRequest>(&response.bytes().await?)?;
-                    anyhow::ensure!(pr.number == number);
-                    Ok::<_, anyhow::Error>(pr)
-                }
-                .await;
-                match result {
+            let repository_url = format!("{origin}/repos/{name}");
+            let numbers: BTreeSet<_> = scope
+                .numbers
+                .into_iter()
+                .chain(requests.keys().copied())
+                .collect();
+            for number in numbers {
+                match pull_request_detail(&client, &authorization, &repository_url, number).await {
                     Ok(pr) => {
                         requests.insert(number, pr);
                     }
-                    Err(_) => load_failed = true,
+                    Err(_) if !requests.contains_key(&number) => load_failed = true,
+                    Err(_) => {}
+                }
+            }
+            let mut checks_by_head = BTreeMap::new();
+            for pr in requests.values_mut() {
+                if let Some(head) = &pr.head {
+                    if !checks_by_head.contains_key(&head.sha) {
+                        let checks =
+                            pull_request_checks(&client, &authorization, &repository_url, head)
+                                .await
+                                .unwrap_or_default();
+                        checks_by_head.insert(head.sha.clone(), checks);
+                    }
+                    pr.checks = checks_by_head[&head.sha];
                 }
             }
             RepositoryPullRequests {
@@ -201,6 +292,103 @@ async fn load_pull_requests(
     }
     results.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     Ok(results)
+}
+
+fn pull_request_row(repository: &str, pr: &PullRequest, cx: &App) -> impl IntoElement {
+    let (added, removed, _) = crate::changes::change_colors(cx);
+    let state = pr.state_label();
+    let muted = cx.theme().muted_foreground;
+    let icon_color = match state {
+        "Open" => added,
+        "Closed" => removed,
+        _ => muted,
+    };
+    let title = format!("#{} {}", pr.number, pr.title);
+    let mut tooltip = format!("{title} · {state}");
+    let url = pull_requests::Reference {
+        repository: repository.to_owned(),
+        number: pr.number,
+    }
+    .url();
+    let stats = h_flex()
+        .gap_2()
+        .child(div().child(format!("#{}", pr.number)))
+        .when_some(
+            pr.additions.zip(pr.deletions),
+            |stats, (additions, deletions)| {
+                stats.child(
+                    h_flex()
+                        .gap_1()
+                        .child(div().text_color(added).child(format!("+{additions}")))
+                        .child(div().text_color(removed).child(format!("−{deletions}"))),
+                )
+            },
+        );
+    let mut metadata = h_flex()
+        .w_full()
+        .justify_between()
+        .gap_2()
+        .text_xs()
+        .text_color(muted)
+        .child(stats);
+    let CheckSummary {
+        passed,
+        total,
+        failed,
+    } = pr.checks;
+    if total > 0 {
+        tooltip.push_str(&format!(" · {passed} of {total} checks passed"));
+        let color = if failed {
+            removed
+        } else if passed == total {
+            added
+        } else {
+            muted
+        };
+        metadata = metadata.child(
+            h_flex()
+                .flex_shrink_0()
+                .gap_1()
+                .child(div().size(px(5.)).rounded_full().bg(color))
+                .child(div().child(format!("{passed}/{total}"))),
+        );
+    }
+    let mut button = Button::new(("overview-pr", pr.number as usize))
+        .ghost()
+        .small()
+        .h_auto()
+        .px_2()
+        .py_1()
+        .w_full()
+        .flex_col()
+        .cursor_pointer()
+        .tooltip(tooltip)
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .items_start()
+                .gap_2()
+                .child(
+                    Icon::default()
+                        .path("icons/pull-request.svg")
+                        .small()
+                        .mt_0p5()
+                        .flex_shrink_0()
+                        .text_color(icon_color),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(label(pr.title.clone()).w_full().truncate())
+                        .child(metadata),
+                ),
+        )
+        .on_click(move |_, _, cx| pull_requests::open_link(&url, cx));
+    // Stretch Button's inner label container across the row.
+    button.style().align_items = Some(AlignItems::Stretch);
+    control!(title, button)
 }
 
 fn section_heading(title: &'static str) -> Div {
@@ -436,44 +624,11 @@ impl Desktop {
                                             cx,
                                         ))
                                     })
-                                    .children(repo.requests.iter().map(|pr| {
-                                        let title = format!("#{} {}", pr.number, pr.title);
-                                        let url = pull_requests::Reference {
-                                            repository: repo.name.clone(),
-                                            number: pr.number,
-                                        }
-                                        .url();
-                                        control!(
-                                            title.clone(),
-                                            Button::new(("overview-pr", pr.number as usize))
-                                                .ghost()
-                                                .small()
-                                                .compact()
-                                                .w_full()
-                                                .justify_start()
-                                                .tooltip(format!("{title} · {}", pr.state_label()))
-                                                .child(
-                                                    h_flex()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .gap_2()
-                                                        .justify_between()
-                                                        .child(
-                                                            label(title)
-                                                                .flex_1()
-                                                                .min_w_0()
-                                                                .truncate()
-                                                        )
-                                                        .child(
-                                                            hint(pr.state_label().to_owned(), cx)
-                                                                .flex_shrink_0()
-                                                        )
-                                                )
-                                                .on_click(move |_, _, cx| {
-                                                    pull_requests::open_link(&url, cx)
-                                                })
-                                        )
-                                    })),
+                                    .children(
+                                        repo.requests
+                                            .iter()
+                                            .map(|pr| pull_request_row(&repo.name, pr, cx)),
+                                    ),
                             )
                         }))
                 }
