@@ -1,12 +1,14 @@
 use super::{InlineImage, ResponseRenderContext, checkout_relative};
 use crate::conversation::{
-    attachments::image_preview, document_tabs::open_workspace_file, history_at_bottom,
+    attachments::{bounded_image_preview, image_preview},
+    document_tabs::{Document, open_workspace_file},
+    history_at_bottom, pull_requests,
     transcript::transcript_muted,
 };
 use anyhow::{Context as _, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use gpui::{prelude::*, *};
-use gpui_component::{button::Button, v_flex};
+use gpui_component::{button::Button, tooltip::Tooltip, v_flex};
 use percent_encoding::percent_decode_str;
 use std::{
     io::Read,
@@ -99,7 +101,7 @@ pub(in crate::conversation) async fn load_github_avatar(value: String) -> Option
     let bytes = download_with_redirects(&url, reqwest::redirect::Policy::none())
         .await
         .ok()?;
-    tokio::task::spawn_blocking(move || decode(&bytes).ok())
+    tokio::task::spawn_blocking(move || image_preview(&bytes, false))
         .await
         .ok()
         .flatten()
@@ -131,7 +133,7 @@ async fn download_with_redirects(
 
 fn decode(bytes: &[u8]) -> Result<Arc<RenderImage>> {
     ensure!(bytes.len() <= IMAGE_LIMIT, "Image exceeds size limit");
-    image_preview(bytes, false).context("Unsupported or invalid image")
+    bounded_image_preview(bytes, false, (1400, 1120)).context("Unsupported or invalid image")
 }
 
 enum Preview {
@@ -219,44 +221,73 @@ pub(super) fn render(
                 ))
         }
         Preview::Loading => status(label, "Loading image…", cx),
-        Preview::Ready(image) => v_flex()
-            .gap_1()
-            .items_start()
-            .child(
-                control!(
-                    format!("response-image/{label}"),
-                    linked_image(id, image.clone(), link)
+        Preview::Ready(image) => {
+            let size = image.size(0);
+            let width = size.width.0 as f32;
+            let height = size.height.0 as f32;
+            let ratio = width / height;
+            let mut frame = div().relative().w_full();
+            frame.style().aspect_ratio = Some(ratio);
+            let frame = frame
+                .id(SharedString::from(id.to_owned()))
+                .child(img(image.clone()).absolute().size_full());
+            let frame = image_action(frame, link, &source, images);
+            v_flex()
+                .w_full()
+                .gap_1()
+                .child(
+                    control!(format!("response-image/{label}"), frame)
+                        .w_full()
+                        .max_w(px(width.min(ratio * 560.))),
                 )
-                .w_full(),
-            )
-            .when(!alt.trim().is_empty(), |image| {
-                image.child(
-                    div()
-                        .text_color(transcript_muted(cx))
-                        .child(label.to_owned()),
-                )
-            }),
+                .when(!alt.trim().is_empty(), |image| {
+                    image.child(
+                        div()
+                            .text_color(transcript_muted(cx))
+                            .child(label.to_owned()),
+                    )
+                })
+        }
         Preview::Unavailable => status(label, "Image unavailable", cx),
     }
 }
 
-fn linked_image(id: &str, image: Arc<RenderImage>, link: Option<&str>) -> impl IntoElement {
-    let size = image.size(0);
-    let width = size.width.0 as f32;
-    let height = size.height.0 as f32;
-    let mut frame = div().relative().w_full().max_w(px(width));
-    frame.style().aspect_ratio = Some(width / height);
+fn image_action(
+    frame: Stateful<Div>,
+    link: Option<&str>,
+    source: &Source,
+    images: &ResponseRenderContext<'_>,
+) -> Stateful<Div> {
+    if let Some(url) = link.map(str::to_owned) {
+        return frame
+            .cursor_pointer()
+            .on_click(move |_, _, cx| pull_requests::open_link(&url, cx));
+    }
+    let (Source::File { checkout, path }, Some(desktop)) = (source, images.desktop.clone()) else {
+        return frame;
+    };
+    let (checkout, path) = (checkout.clone(), path.clone());
     frame
-        .id(SharedString::from(id.to_owned()))
-        .child(img(image).absolute().size_full())
-        .when_some(link.map(str::to_owned), |frame, url| {
-            frame.cursor_pointer().on_click(move |_, _, cx| {
-                #[cfg(all(feature = "qualification", target_os = "macos"))]
-                if crate::qualification::record_open_url(&url, cx) {
-                    return;
+        .cursor_pointer()
+        .tooltip(|window, cx| Tooltip::new("Open file preview").build(window, cx))
+        .on_click(move |_, window, cx| {
+            let Ok(relative) = checkout_relative(&checkout, &path) else {
+                return;
+            };
+            let _ = desktop.update(cx, |desktop, cx| {
+                if desktop
+                    .current
+                    .as_ref()
+                    .is_some_and(|thread| desktop.workspaces[&thread.id].root == checkout)
+                {
+                    desktop.open_sidebar_document(
+                        Document::File(relative.into()),
+                        true,
+                        window,
+                        cx,
+                    );
                 }
-                cx.open_url(&url);
-            })
+            });
         })
 }
 
