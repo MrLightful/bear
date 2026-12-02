@@ -14,6 +14,7 @@ Largely inspired by [Conductor](https://www.conductor.build/). Also by [T3 Code]
 - **Skills Explorer.** Browse and search for skills to use with your coding agent.
 - **`/btw` and `/side`.** Ask a quick question in a side chat that can pick up where the main conversation left off.
 - **Tool Call Traces.** Open a tool call to see what the agent sent and what came back.
+- **No accounts.** Use Bear without signing up. Bear has no analytics or tracking.
 
 ## Supported providers
 
