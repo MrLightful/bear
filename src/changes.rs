@@ -36,6 +36,7 @@ pub struct Changes {
     filter_menu: Option<FilterMenu>,
     scroll: [UniformListScrollHandle; Filter::OPTIONS.len()],
     snapshot: Option<anyhow::Result<Vec<ReviewRow>>>,
+    changed_file_count: Option<usize>,
     error: Option<String>,
     mutation: Option<Mutation>,
     refresh_task: Option<Task<()>>,
@@ -131,6 +132,7 @@ impl Changes {
             filter_menu: None,
             scroll: Default::default(),
             snapshot: None,
+            changed_file_count: None,
             error,
             mutation: None,
             refresh_task: None,
@@ -151,6 +153,10 @@ impl Changes {
         self.scan(cx);
     }
 
+    pub(crate) fn changed_file_count(&self) -> Option<usize> {
+        self.changed_file_count
+    }
+
     fn scan(&mut self, cx: &mut Context<Self>) {
         let root = self.root.clone();
         let filter = self.requested_filter;
@@ -158,23 +164,29 @@ impl Changes {
         let repositories = self.repositories.clone();
         let job = cx.background_spawn(async move {
             let mut rows = Vec::new();
+            let mut changed_file_count = Some(0);
             for repository in repositories {
-                rows.extend(approvals::visible_rows(
+                let (repository_rows, repository_count) = approvals::visible_rows(
                     &repository.checkout(&root)?,
                     &repository,
                     filter.scope(),
                     &approvals,
-                )?);
+                )?;
+                rows.extend(repository_rows);
+                changed_file_count = changed_file_count
+                    .zip(repository_count)
+                    .map(|(total, count)| total + count);
             }
             rows.sort_by(|a, b| a.workspace_path.cmp(&b.workspace_path));
-            Ok(rows)
+            Ok((rows, changed_file_count))
         });
         self.refresh_task = Some(cx.spawn(async move |view, cx| {
             let snapshot = job.await;
             let _ = view.update(cx, |panel, cx| {
                 panel.refresh_task = None;
                 panel.filter = filter;
-                panel.snapshot = Some(snapshot);
+                panel.changed_file_count = snapshot.as_ref().ok().and_then(|(_, count)| *count);
+                panel.snapshot = Some(snapshot.map(|(rows, _)| rows));
                 cx.notify();
             });
         }));
@@ -881,6 +893,16 @@ impl Render for Changes {
                         h_flex()
                             .flex_none()
                             .gap_1()
+                            .when_some(self.changed_file_count, |stats, count| {
+                                let unit = if count == 1 { "file" } else { "files" };
+                                stats.child(
+                                    div()
+                                        .mr_1()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(format!("{} {unit}", compact_file_count(count))),
+                                )
+                            })
                             .child(line_counts(counts, cx))
                             .child(self.bulk_menu(cx)),
                     ),
@@ -1035,6 +1057,14 @@ pub(crate) fn change_colors(cx: &App) -> (Hsla, Hsla, Hsla) {
             rgb(0xb42636).into(),
             rgb(0x866200).into(),
         )
+    }
+}
+
+pub(crate) fn compact_file_count(count: usize) -> String {
+    if count < 1_000 {
+        count.to_string()
+    } else {
+        format!("{}k+", count / 1_000)
     }
 }
 

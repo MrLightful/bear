@@ -42,7 +42,7 @@ pub(crate) use transcript::permission_card;
 
 use self::launch_workspace::{LaunchProgress, WorktreeStage};
 use crate::{
-    changes::{Changes, OpenDiff, RevertFinished},
+    changes::{Changes, OpenDiff, RevertFinished, compact_file_count},
     git,
     paths::StoragePaths,
     questions::Questions,
@@ -834,6 +834,17 @@ impl Desktop {
                             destination.open_file(&root, &path)
                         });
                     }
+                }
+            })
+            .detach();
+            let thread = id.clone();
+            cx.observe(&changes, move |view, _, cx| {
+                if view
+                    .current
+                    .as_ref()
+                    .is_some_and(|current| current.id == thread)
+                {
+                    cx.notify();
                 }
             })
             .detach();
@@ -1657,7 +1668,11 @@ impl Desktop {
         }
         self.right_sidebar.toggle(open);
         if !open {
-            self.workspace_tab.refresh(&self.workspaces[&thread.id], cx);
+            let workspace = &self.workspaces[&thread.id];
+            self.workspace_tab.refresh(workspace, cx);
+            if self.workspace_tab != WorkspaceTab::Changes {
+                WorkspaceTab::Changes.refresh(workspace, cx);
+            }
             if self.workspace_tab == WorkspaceTab::Traces {
                 self.refresh_trace_list();
             }
@@ -1785,7 +1800,8 @@ impl Desktop {
             })
     }
 
-    fn workspace_tabs(&self, width: f32, cx: &Context<Self>) -> Div {
+    fn workspace_tabs(&self, width: f32, workspace: &Workspace, cx: &Context<Self>) -> Div {
+        let changed_file_count = workspace.changes.read(cx).changed_file_count();
         h_flex()
             .flex_shrink_0()
             .min_h(px(40.))
@@ -1812,6 +1828,18 @@ impl Desktop {
                         format!("{label} tab"),
                         Button::new(label)
                             .label(label)
+                            .when_some(
+                                changed_file_count.filter(|_| tab == WorkspaceTab::Changes),
+                                |button, count| {
+                                    button.child(
+                                        div()
+                                            .text_size(rems(0.6875))
+                                            .line_height(relative(1.))
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(compact_file_count(count)),
+                                    )
+                                }
+                            )
                             .when(needs_attention, |button| button
                                 .icon(sidebar::Section::Attention.icon(cx))
                                 .tooltip("Side chat needs input"))
@@ -2670,7 +2698,7 @@ impl Render for Desktop {
                                     .border_l_1()
                                     .border_color(cx.theme().sidebar_border)
                                     .bg(cx.theme().sidebar)
-                                    .child(self.workspace_tabs(right_width, cx))
+                                    .child(self.workspace_tabs(right_width, workspace, cx))
                                     .child(div().flex_1().min_h_0().overflow_hidden().child(panel))
                                     .map(|panel| {
                                         #[cfg(target_os = "macos")]
