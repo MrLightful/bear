@@ -12,10 +12,20 @@ turn = "review"
 def emit(**frame):
     print(json.dumps(frame), flush=True)
 
-def complete(item_id, kind, **fields):
+def complete(item_id, item_type, **fields):
     emit(method="item/completed", params={
         "threadId": session, "turnId": turn,
-        "item": {"id": item_id, "type": kind, **fields},
+        "item": {"id": item_id, "type": item_type, **fields},
+    })
+
+def finish_child(thread, turn, text):
+    emit(method="item/completed", params={
+        "threadId": thread, "turnId": turn,
+        "item": {"id": f"{thread}-reply", "type": "agentMessage", "phase": "final_answer",
+                 "text": text},
+    })
+    emit(method="turn/completed", params={
+        "threadId": thread, "turn": {"id": turn, "status": "completed"},
     })
 
 for line in sys.stdin:
@@ -33,6 +43,22 @@ for line in sys.stdin:
         result = {}
     emit(id=frame["id"], result=result)
     if method != "turn/start":
+        continue
+    if os.environ.get("HUGGLER_BACKGROUND_FIXTURE") == "1":
+        child = "background-child"
+        child_turn = "background-review"
+        complete("spawn", "subAgentActivity", kind="started",
+                 agentThreadId=child, agentPath="/root/reviewer")
+        emit(method="turn/started", params={"threadId": child, "turn": {"id": child_turn}})
+        time.sleep(1)
+        complete("spawn-checker", "subAgentActivity", kind="started",
+                 agentThreadId="background-checker", agentPath="/root/checker")
+        emit(method="turn/started", params={"threadId": "background-checker", "turn": {"id": "check"}})
+        finish_child("background-checker", "check", "I checked the fixtures.")
+        complete("reply", "agentMessage", phase="final_answer", text="The review is delegated.")
+        emit(method="turn/completed", params={"threadId": session, "turn": {"id": turn, "status": "completed"}})
+        time.sleep(5)
+        finish_child(child, child_turn, "I reviewed the changes. The new workflow passes.")
         continue
     if os.environ.get("HUGGLER_TRACE_LIST_FIXTURE") == "1":
         for index in range(55):

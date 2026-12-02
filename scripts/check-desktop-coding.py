@@ -621,6 +621,46 @@ def check_virtual_lists(binary):
     print("Virtualized Changes and Traces scroll, open rows, and load older traces")
 
 
+def check_background_agents(binary, screenshot=None):
+    with tempfile.TemporaryDirectory(prefix="bear background agents ") as tmp:
+        root = Path(tmp)
+        checkout = root / "checkout"
+        state = root / "state"
+        subprocess.run(["git", "init", "-q", "-b", "main", checkout], check=True)
+        env = isolated_env(root)
+        env["HUGGLER_CODEX"] = str(ROOT / "tests/fixtures/desktop-transcript-peer.py")
+        env["HUGGLER_BACKGROUND_FIXTURE"] = "1"
+        reply = "Background message/I reviewed the changes. The new workflow passes."
+        checker_reply = "Background message/I checked the fixtures."
+        reviewer = "Background process//root/reviewer"
+        checker = "Background process//root/checker · Completed"
+        run_window(binary, state, [
+            *launch_thread(checkout, "Background review", current=True),
+            {"click": "Background tab"}, {"see": "No active processes"},
+            *send_message("Delegate the review."),
+            {"see": f"{reviewer} · Running"},
+            {"see": "Background detail//root/reviewer"},
+            {"see": checker},
+            {"see": "Background detail//root/reviewer"},
+            {"see": "Codex/The review is delegated."},
+            {"see": reply}, {"absent": checker_reply},
+            {"right_of": ["Background process details", "Background process list"]},
+            {"click": checker}, {"see": checker_reply}, {"absent": reply},
+            {"resize": [640, 550]},
+            {"click": f"{reviewer} · Completed"}, {"see": reply}, {"absent": checker_reply},
+            {"resize": [1120, 740]},
+            *([{"screenshot": {"name": "Background sub-agent reply", "path": str(screenshot)}}]
+              if screenshot else []),
+        ], env)
+        run_window(binary, state, [
+            {"click": "thread/Background review"},
+            {"click": "Background tab"},
+            {"click": f"{reviewer} · Completed"},
+            {"see": reply}, {"absent": checker_reply},
+        ], env)
+    print("Background switches between sub-agent replies and restores saved results")
+
+
 if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve()
     check_shortcuts(binary)
@@ -628,3 +668,4 @@ if __name__ == "__main__":
     check_editor_reload(binary)
     check_transcript(binary)
     check_virtual_lists(binary)
+    check_background_agents(binary)

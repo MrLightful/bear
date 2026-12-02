@@ -1,5 +1,6 @@
 use super::{sidebar::PanelTransition, *};
-use huggler::RunStatus;
+use crate::ui::{keyboard_scroll_area, section_title};
+use huggler::{Change, NativeChild, NativeThreadId, RunStatus};
 
 const HEADER_HEIGHT: f32 = 36.;
 const COLLAPSED_HEIGHT: f32 = HEADER_HEIGHT + 1.;
@@ -40,6 +41,11 @@ pub(super) struct BottomPanel {
     transition: PanelTransition,
     focus: FocusHandle,
     header_focus: FocusHandle,
+    agents: Vec<NativeChild>,
+    agents_error: bool,
+    selected_process: Option<ProcessId>,
+    process_list_scroll: ScrollHandle,
+    process_detail_scroll: ScrollHandle,
 }
 
 impl BottomPanel {
@@ -51,6 +57,11 @@ impl BottomPanel {
             transition: PanelTransition::default(),
             focus: cx.focus_handle(),
             header_focus: cx.focus_handle(),
+            agents: Vec::new(),
+            agents_error: false,
+            selected_process: None,
+            process_list_scroll: ScrollHandle::new(),
+            process_detail_scroll: ScrollHandle::new(),
         }
     }
 
@@ -64,6 +75,13 @@ impl BottomPanel {
 
     pub(super) fn is_showing(&self, tab: PanelTab) -> bool {
         self.active == Some(tab)
+    }
+
+    fn select_latest_agent_if_unset(&mut self) {
+        if self.selected_process.is_none() {
+            self.selected_process = self.agents.last().map(ProcessId::for_agent);
+            self.process_detail_scroll.set_offset(point(px(0.), px(0.)));
+        }
     }
 
     fn content_has_focus(&self, window: &Window, cx: &App) -> bool {
@@ -100,37 +118,311 @@ fn run_label(status: RunStatus) -> Option<&'static str> {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+enum ProcessId {
+    SubAgent(RunId, NativeThreadId),
+    Conversation,
+    SideChat(ThreadId),
+}
+
+impl ProcessId {
+    fn for_agent(agent: &NativeChild) -> Self {
+        Self::SubAgent(agent.run_id.clone(), agent.thread_id.clone())
+    }
+
+    fn element_id(&self) -> SharedString {
+        match self {
+            Self::SubAgent(run, thread) => format!("sub-agent/{}/{}", run.0, thread.0).into(),
+            Self::Conversation => "conversation-agent".into(),
+            Self::SideChat(thread) => format!("side-chat/{}", thread.0).into(),
+        }
+    }
+}
+
+struct BackgroundProcess<'a> {
+    id: ProcessId,
+    name: &'a str,
+    status: &'static str,
+    message: Option<&'a str>,
+}
+
 impl Desktop {
-    fn background_processes(
-        &self,
-        thread: &ConversationDetail,
-        cx: &Context<Self>,
-    ) -> Vec<AnyElement> {
-        let mut processes = Vec::new();
+    pub(super) fn watch_background_agents(&mut self, cx: &mut Context<Self>) {
+        self.background_updates = None;
+        let Some(thread) = &self.current else {
+            return;
+        };
+        let id = thread.id.clone();
+        let panel = &mut self.workspaces.get_mut(&id).unwrap().bottom_panel;
+        if !panel.is_showing(PanelTab::Background) {
+            return;
+        }
+        panel.agents_error = false;
+        let runtime = self.runtime.clone();
+        self.background_updates = Some(cx.spawn(async move |view, cx| {
+            let initial = cx
+                .background_executor()
+                .spawn({
+                    let id = id.clone();
+                    async move { runtime.subscribe(&id, None) }
+                })
+                .await;
+            let outcome: huggler::Result<()> = async {
+                let (snapshot, mut updates) = initial?;
+                view.update(cx, |view, cx| {
+                    let panel = &mut view.workspaces.get_mut(&id)?.bottom_panel;
+                    panel.agents = snapshot.native_children;
+                    panel.select_latest_agent_if_unset();
+                    cx.notify();
+                    Some(())
+                })
+                .ok()
+                .flatten()
+                .ok_or(huggler::Error::Closed)?;
+                loop {
+                    let Change::NativeChild { child } = updates.next().await?.change else {
+                        continue;
+                    };
+                    let updated = view.update(cx, |view, cx| {
+                        let panel = &mut view.workspaces.get_mut(&id)?.bottom_panel;
+                        if let Some(agent) = panel.agents.iter_mut().find(|agent| {
+                            agent.run_id == child.run_id && agent.thread_id == child.thread_id
+                        }) {
+                            *agent = child;
+                        } else {
+                            panel.agents.push(child);
+                            panel.select_latest_agent_if_unset();
+                        }
+                        cx.notify();
+                        Some(())
+                    });
+                    if !matches!(updated, Ok(Some(()))) {
+                        return Ok(());
+                    }
+                }
+            }
+            .await;
+            if outcome.is_err() {
+                let _ = view.update(cx, |view, cx| {
+                    if let Some(workspace) = view.workspaces.get_mut(&id) {
+                        workspace.bottom_panel.agents_error = true;
+                        cx.notify();
+                    }
+                });
+            }
+        }));
+    }
+
+    fn background_processes<'a>(
+        &'a self,
+        thread: &'a ConversationDetail,
+        panel: &'a BottomPanel,
+    ) -> Vec<BackgroundProcess<'a>> {
+        let mut processes: Vec<_> = panel
+            .agents
+            .iter()
+            .rev()
+            .map(|agent| BackgroundProcess {
+                id: ProcessId::for_agent(agent),
+                name: &agent.path,
+                status: agent_activity::native_child_status(agent.status),
+                message: agent.result.as_deref(),
+            })
+            .collect();
         if let Some(status) = thread
             .foreground_run
             .as_ref()
             .and_then(|run| run_label(run.status))
         {
-            processes.push(hint(format!("Conversation agent · {status}"), cx).into_any_element());
+            processes.push(BackgroundProcess {
+                id: ProcessId::Conversation,
+                name: "Conversation agent",
+                status,
+                message: Some(follow_ups::visible_stream(&thread.streaming_text)),
+            });
         }
-        for side in self
-            .threads
-            .iter()
-            .filter(|side| side_chat::side_chat_parent(&side.id) == Some(thread.id.0.as_str()))
-        {
-            if let Some(status) = side.status.and_then(run_label) {
-                processes.push(hint(format!("{} · {status}", side.name), cx).into_any_element());
+        processes.extend(self.threads.iter().filter_map(|side| {
+            if side_chat::side_chat_parent(&side.id) != Some(thread.id.0.as_str()) {
+                return None;
             }
-        }
-        if self
-            .threads
-            .iter()
-            .any(|summary| summary.id == thread.id && summary.active_children)
-        {
-            processes.push(hint("Delegated agent work active", cx).into_any_element());
-        }
+            Some(BackgroundProcess {
+                id: ProcessId::SideChat(side.id.clone()),
+                name: &side.name,
+                status: run_label(side.status?)?,
+                message: None,
+            })
+        }));
         processes
+    }
+
+    fn background_activity(
+        &self,
+        thread: &ConversationDetail,
+        panel: &BottomPanel,
+        width: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let processes = self.background_processes(thread, panel);
+        let selected = processes
+            .iter()
+            .find(|process| panel.selected_process.as_ref() == Some(&process.id))
+            .or_else(|| processes.first());
+        let list_width = (width * 0.36).clamp(px(112.), px(208.)).min(width * 0.45);
+        let list = keyboard_scroll_area(
+            "background-processes",
+            &panel.process_list_scroll,
+            window,
+            cx,
+        )
+        .h_full()
+        .w_full()
+        .overflow_y_scroll()
+        .child(
+            v_flex().min_w_0().p_1().gap_1().children(
+                processes
+                    .iter()
+                    .map(|process| self.background_process_row(&thread.id, process, selected, cx)),
+            ),
+        );
+        let detail = v_flex()
+            .min_w_0()
+            .px_3()
+            .py_2()
+            .gap_2()
+            .when(panel.agents_error, |body| {
+                body.child(hint(
+                    "Couldn’t load sub-agent updates. Select Background to retry.",
+                    cx,
+                ))
+            })
+            .when_some(selected, |body, process| {
+                body.child(self.background_process_detail(&thread.id, process, window, cx))
+            })
+            .when(selected.is_none() && !panel.agents_error, |body| {
+                body.child(control!(
+                    "No active processes",
+                    hint("No active processes", cx)
+                ))
+            });
+        h_flex()
+            .size_full()
+            .overflow_hidden()
+            .when(!processes.is_empty(), |body| {
+                body.child(
+                    control!("Background process list", list)
+                        .h_full()
+                        .w(list_width)
+                        .flex_shrink_0()
+                        .border_r_1()
+                        .border_color(cx.theme().sidebar_border)
+                        .bg(cx.theme().sidebar),
+                )
+            })
+            .child(
+                control!(
+                    "Background process details",
+                    keyboard_scroll_area(
+                        "background-detail",
+                        &panel.process_detail_scroll,
+                        window,
+                        cx
+                    )
+                    .h_full()
+                    .overflow_y_scroll()
+                    .child(detail)
+                )
+                .h_full()
+                .flex_1()
+                .min_w_0(),
+            )
+    }
+
+    fn background_process_row(
+        &self,
+        thread: &ThreadId,
+        process: &BackgroundProcess<'_>,
+        selected: Option<&BackgroundProcess<'_>>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let active = selected.is_some_and(|selected| selected.id == process.id);
+        let id = process.id.clone();
+        let thread = thread.clone();
+        let title = format!("{} · {}", process.name, process.status);
+        control!(
+            format!("Background process/{title}"),
+            Button::new(id.element_id())
+                .ghost()
+                .small()
+                .w_full()
+                .min_w_0()
+                .h(px(42.))
+                .px_2()
+                .justify_start()
+                .overflow_hidden()
+                .selected(active)
+                .when(active, |button| button.bg(cx.theme().sidebar_accent))
+                .tooltip(title)
+                .child(
+                    v_flex()
+                        .items_start()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .child(div().max_w_full().truncate().child(process.name.to_owned()))
+                        .child(hint(process.status, cx).text_xs())
+                )
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if let Some(workspace) = view.workspaces.get_mut(&thread) {
+                        let panel = &mut workspace.bottom_panel;
+                        if panel.selected_process.as_ref() != Some(&id) {
+                            panel.selected_process = Some(id.clone());
+                            panel
+                                .process_detail_scroll
+                                .set_offset(point(px(0.), px(0.)));
+                            cx.notify();
+                        }
+                    }
+                }))
+        )
+    }
+
+    fn background_process_detail(
+        &self,
+        thread: &ThreadId,
+        process: &BackgroundProcess<'_>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let body = v_flex().min_w_0().gap_2().child(control!(
+            format!("Background detail/{}", process.name),
+            section_title(process.name.to_owned()),
+        ));
+        if let ProcessId::SideChat(side) = &process.id {
+            let thread = thread.clone();
+            let side = side.clone();
+            return body.child(
+                Button::new("open-background-side-chat")
+                    .ghost()
+                    .small()
+                    .label("Open Side Chat")
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.select_side_chat(&thread, &side, window, cx);
+                    })),
+            );
+        }
+        match process.message.filter(|text| !text.trim().is_empty()) {
+            Some(text) => {
+                let message = markdown_view::Markdown::new(text).render(
+                    process.id.element_id().to_string(),
+                    text,
+                    None,
+                    window,
+                    cx,
+                );
+                body.child(control!(format!("Background message/{text}"), message))
+            }
+            None => body.child(hint("No reply yet", cx)),
+        }
     }
 
     pub(crate) fn toggle_bottom_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -148,6 +440,7 @@ impl Desktop {
         if panel.active.is_some() {
             panel.transition.retarget(true);
             panel.active = None;
+            self.background_updates = None;
             if panel.content_has_focus(window, cx) {
                 self.focus_workspace(window, cx);
             }
@@ -177,6 +470,9 @@ impl Desktop {
             .get_mut(&thread)
             .expect("selected workspace");
         workspace.bottom_panel.show(tab);
+        if tab != PanelTab::Background {
+            self.background_updates = None;
+        }
         #[cfg(not(target_os = "macos"))]
         let _ = focus_terminal;
         match tab {
@@ -196,6 +492,12 @@ impl Desktop {
                 }
             }
             PanelTab::Traces => self.refresh_trace_list(),
+            PanelTab::Background
+                if self.background_updates.is_none()
+                    || self.workspaces[&thread].bottom_panel.agents_error =>
+            {
+                self.watch_background_agents(cx);
+            }
             PanelTab::Background => {}
         }
         cx.notify();
@@ -321,24 +623,9 @@ impl Desktop {
                     PanelTab::Traces => self
                         .trace_panel(&thread.id, width, window, cx)
                         .into_any_element(),
-                    PanelTab::Background => {
-                        let processes = self.background_processes(thread, cx);
-                        v_flex()
-                            .id("background-processes")
-                            .h_full()
-                            .overflow_y_scroll()
-                            .px_3()
-                            .py_2()
-                            .gap_1()
-                            .when(processes.is_empty(), |body| {
-                                body.child(control!(
-                                    "No active processes",
-                                    hint("No active processes", cx)
-                                ))
-                            })
-                            .children(processes)
-                            .into_any_element()
-                    }
+                    PanelTab::Background => self
+                        .background_activity(thread, panel, width, window, cx)
+                        .into_any_element(),
                 };
                 contents.child(
                     div()

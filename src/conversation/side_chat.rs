@@ -193,7 +193,7 @@ impl Desktop {
         }
     }
 
-    fn select_side_chat(
+    pub(super) fn select_side_chat(
         &mut self,
         parent: &ThreadId,
         id: &ThreadId,

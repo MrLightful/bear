@@ -205,6 +205,7 @@ pub struct Desktop {
     checkout_unavailable: bool,
     before: Option<HistoryCursor>,
     subscription: Option<Task<()>>,
+    background_updates: Option<Task<()>>,
     side_chat_updates: Option<Task<()>>,
     command_log: Option<CommandLog>,
     expanded_activity: HashSet<(RunId, Option<String>)>,
@@ -397,6 +398,7 @@ impl Desktop {
             checkout_unavailable: false,
             before: None,
             subscription: None,
+            background_updates: None,
             side_chat_updates: None,
             command_log: None,
             expanded_activity: HashSet::new(),
@@ -851,6 +853,7 @@ impl Desktop {
         self.model_picker = None;
         self.launch_workspace.close_picker();
         self.current = Some(snapshot);
+        self.watch_background_agents(cx);
         self.side_chat_updates = None;
         self.restore_side_chats(&id, window, cx);
         self.refresh_traces(None);
@@ -1264,6 +1267,7 @@ impl Desktop {
             return;
         }
         self.subscription = None;
+        self.background_updates = None;
         self.side_chat_updates = None;
         self.command_log = None;
         self.current = None;
