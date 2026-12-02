@@ -88,6 +88,10 @@ In **First message** or **Message**, type `@` and part of a filename or path to 
 
 Use **↑** and **↓** to move through the suggestions, **Enter** or **Tab** to insert the highlighted result, and **Esc** to close the menu. You can also click a result. Continue editing your draft or send it with the up arrow.
 
+## Launch a conversation in another repository
+
+With a local provider that supports Bear’s agent tools, open **Project access** beside the composer during an active run. Choose **Allow** for a repository in a saved project. The agent can find the repository with `project_list`, inspect it, and launch a separate conversation there with `thread_launch`. It can read the launched conversation or wait for it to finish. Choose **Revoke** during the run to withdraw repository access for subsequent tool calls. The repository grant expires with the run. The source conversation keeps access to threads it already launched.
+
 ## Check MCP servers
 
 Click **MCP server status** beside the attachment and send buttons in **First message** or **Message**. The popover shows the provider's tool counts, authentication requirements and connection errors. Use **Refresh MCP status** to check again.

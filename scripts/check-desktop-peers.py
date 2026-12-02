@@ -24,6 +24,43 @@ class GitHubFixture(BaseHTTPRequestHandler):
         }).encode())
 
 
+def check_cross_project(executable, root, checkout, env):
+    destination = root / "destination"
+    subprocess.run(["git", "init", "-q", "-b", "main", destination], check=True)
+    subprocess.run(["git", "-C", destination, "-c", "user.name=Fixture",
+                    "-c", "user.email=fixture@example.com", "commit", "-qm", "Initial",
+                    "--allow-empty", "--no-gpg-sign"], check=True)
+    other = root / "other"
+    subprocess.run(["git", "init", "-q", "-b", "main", other], check=True)
+    state = root / "cross-project"
+    state.mkdir()
+    (state / "preferences.json").write_text(json.dumps({
+        "askForAgentApproval": True,
+        "projects": [{"name": "Destination", "id": "destination",
+                      "repositories": [str(destination.resolve())]},
+                     {"name": "Destination", "id": "other",
+                      "repositories": [str(other.resolve())]}],
+    }))
+    allow = f"Allow Destination ({destination.resolve()})"
+    revoke = f"Revoke Destination ({destination.resolve()})"
+    run_window(executable, state, [
+        *launch_thread(checkout, "Source", "Claude Agent", current=True),
+        {"absent": "Project access"},
+        *send_message("Exercise cross-project launch"),
+        {"see": "permission/allow_once"},
+        {"click": "Project access"}, {"see": f"Allow Destination ({other.resolve()})"},
+        {"click": allow},
+        {"click": "Project access"}, {"see": revoke}, {"key": "escape"},
+        {"click": "permission/allow_once"},
+        {"see": "thread/Cross-project conversation"},
+        {"see": "permission/allow_once"},
+        {"click": "Project access"}, {"click": revoke},
+        {"click": "permission/allow_once"},
+        {"see": "Claude Agent/Verified cross-project access"},
+        {"absent": "Project access"},
+    ], env)
+
+
 def check():
     with tempfile.TemporaryDirectory(prefix="huggler desktop peers ") as tmp:
         root = Path(tmp)
@@ -61,6 +98,8 @@ def check():
                 {"see": "Ready/Reviewer/Completed"}, {"click": "thread/Managed Author"},
                 {"see": "Reviewer/2+2=4"}, {"see": "Claude Agent/Received 2+2=4"},
             ], env)
+        check_cross_project(executable, root, checkout, env)
+        print("Cross-project grants, launches, and revocation passed over Bear MCP.")
         print("GPUI showed agent-managed conversations and the peer exchange. GitHub reads used the local fixture.")
 
 
