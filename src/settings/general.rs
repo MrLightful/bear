@@ -43,21 +43,34 @@ fn setting(
     input: impl IntoElement,
     cx: &App,
 ) -> Div {
-    v_flex()
-        .gap_1()
-        .border_b_1()
-        .border_color(cx.theme().border)
-        .py_3()
+    h_flex()
+        .flex_wrap()
+        .gap_x_3()
+        .gap_y_2()
+        .px_3()
+        .py_2()
         .child(
-            h_flex()
-                .flex_wrap()
-                .gap_x_3()
-                .gap_y_1()
-                .justify_between()
-                .child(section_title(title))
-                .child(div().flex_shrink_0().child(input)),
+            v_flex()
+                .flex_1()
+                .min_w(px(176.))
+                .gap_0p5()
+                .child(label(title))
+                .child(hint(description, cx).text_xs()),
         )
-        .child(hint(description, cx).w_full())
+        .child(div().flex_shrink_0().ml_auto().child(input))
+}
+
+fn setting_section(title: &'static str, rows: impl IntoIterator<Item = Div>, cx: &App) -> Div {
+    v_flex()
+        .gap_2()
+        .child(section_title(title))
+        .child(
+            settings_group(cx).children(rows.into_iter().enumerate().map(|(index, row)| {
+                row.when(index > 0, |row| {
+                    row.border_t_1().border_color(cx.theme().border)
+                })
+            })),
+        )
 }
 
 fn toggle(id: &'static str, title: &'static str, enabled: bool) -> Button {
@@ -96,29 +109,22 @@ impl Settings {
                     ))
                 )
             });
-        v_flex()
-            .child(setting(
-                "Auto-archive merged PRs",
-                "Archive idle conversations when their pull request is merged and remove eligible worktrees.",
-                control!("Auto-archive merged PRs", toggle("auto-settle-merged-prs", "Auto-archive merged PRs", self.prefs.auto_settle_merged_prs)
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        let mut prefs = view.prefs.clone();
-                        prefs.auto_settle_merged_prs = !prefs.auto_settle_merged_prs;
-                        view.persist(prefs, cx);
-                    }))),
-                cx,
-            ))
-            .child(setting(
-                "Send message with",
+        v_flex().gap_5()
+            .child(setting_section("Conversations", [
+setting("Send message with",
                 match self.prefs.send_shortcut {
                     SendShortcut::Enter => "Shift+Enter adds a new line.",
                     SendShortcut::CommandEnter => "Enter adds a new line.",
                 },
                 h_flex().gap_1().children(shortcuts),
                 cx,
-            ))
-            .child(setting(
-                "Generate conversation titles",
+            ),
+setting("Follow-up behavior",
+                "Steer sends text into a running Codex turn. Other follow-ups queue.",
+                h_flex().gap_1().children(follow_ups),
+                cx,
+            ),
+setting("Generate conversation titles",
                 "Let Codex suggest a title in the background for new local conversations without a custom title.",
                 control!(
                     "Generate conversation titles",
@@ -134,15 +140,8 @@ impl Settings {
                     }))
                 ),
                 cx,
-            ))
-            .child(setting(
-                "Follow-up behavior",
-                "Steer sends text into a running Codex turn. Other follow-ups queue.",
-                h_flex().gap_1().children(follow_ups),
-                cx,
-            ))
-            .child(setting(
-                "Suggest follow-up actions",
+            ),
+setting("Suggest follow-up actions",
                 "Show suggested next steps after an agent replies.",
                 control!(
                     "Suggest follow-up actions",
@@ -158,9 +157,20 @@ impl Settings {
                     }))
                 ),
                 cx,
-            ))
-            .child(setting(
-                "Agent permissions",
+            ),
+], cx))
+            .child(setting_section("Workflow", [
+setting("Auto-archive merged PRs",
+                "Archive idle conversations when their pull request is merged and remove eligible worktrees.",
+                control!("Auto-archive merged PRs", toggle("auto-settle-merged-prs", "Auto-archive merged PRs", self.prefs.auto_settle_merged_prs)
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        let mut prefs = view.prefs.clone();
+                        prefs.auto_settle_merged_prs = !prefs.auto_settle_merged_prs;
+                        view.persist(prefs, cx);
+                    }))),
+                cx,
+            ),
+setting("Agent permissions",
                 "Full access skips tool approval prompts for Codex and ACP agents. Restart Bear to apply.",
                 h_flex().gap_1().children(
                     [(false, "Full access"), (true, "Ask for approval")].map(|(ask, name)| {
@@ -176,9 +186,10 @@ impl Settings {
                     }),
                 ),
                 cx,
-            ))
-            .child(setting(
-                "Agent notifications",
+            ),
+], cx))
+            .child(setting_section("Alerts & power", [
+setting("Agent notifications",
                 "Show an alert when a conversation completes.",
                 control!(
                     "Agent notifications",
@@ -194,9 +205,8 @@ impl Settings {
                     }))
                 ),
                 cx,
-            ))
-            .child(setting(
-                "Keep awake while agents run",
+            ),
+setting("Keep awake while agents run",
                 if cfg!(target_os = "macos") {
                     "Prevent idle system sleep while Bear is running agents."
                 } else {
@@ -217,6 +227,7 @@ impl Settings {
                     }))
                 ),
                 cx,
-            ))
+            ),
+], cx))
     }
 }
