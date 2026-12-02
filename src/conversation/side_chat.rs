@@ -94,8 +94,10 @@ impl Desktop {
             .filter(move |summary| side_chat_parent(&summary.id) == Some(parent.0.as_str()))
     }
 
-    pub(super) fn side_chat_needs_input(&self, parent: &ThreadId) -> bool {
-        self.side_chat_summaries(parent).any(needs_attention)
+    pub(super) fn shows_side_chat(&self, parent: &ThreadId) -> bool {
+        self.workspaces[parent].side_chats.active().is_some()
+            || self.side_chat_requests.contains(parent)
+            || self.side_chat_summaries(parent).next().is_some()
     }
 
     fn add_side_chat(
@@ -109,7 +111,7 @@ impl Desktop {
     ) -> usize {
         let draft = cx.new(|cx| {
             InputState::new(window, cx)
-                .auto_grow(2, 5)
+                .auto_grow(1, 3)
                 .placeholder("Ask a side question")
         });
         cx.subscribe(&draft, |_, _, event, cx| {
@@ -185,7 +187,6 @@ impl Desktop {
     }
 
     fn show_side_chat(&mut self, window: &mut Window) {
-        self.workspace_tab = WorkspaceTab::SideChat;
         let wide = window.viewport_size().width >= NARROW_VIEWPORT_WIDTH;
         if !self.right_sidebar.is_open(wide) {
             self.right_sidebar.toggle(false);
@@ -260,6 +261,14 @@ impl Desktop {
             .map(|number| format!("Side chat {number} · {parent_name}"))
             .find(|name| !used_names.contains(name.as_str()))
             .unwrap();
+        if !self.side_chat_requests.contains(parent)
+            && let Err(error) = self.side_chat_requests.set(parent, true)
+        {
+            self.report_error(
+                format!("Could not remember the side chat request. {error}"),
+                cx,
+            );
+        }
         let index = self.add_side_chat(parent, id, name, false, window, cx);
         self.show_side_chat(window);
         self.activate_side_chat(parent, index, window, cx);
@@ -419,6 +428,9 @@ impl Desktop {
                 .active_mut()
                 .unwrap();
             side.saved = true;
+            if result.is_ok() {
+                side.scroll.scroll_to_bottom();
+            }
             self.watch_side_chat(parent, window, cx);
         }
         result?;
@@ -437,6 +449,7 @@ impl Desktop {
             })
         {
             side.error = Some(error);
+            side.scroll.scroll_to_bottom();
             cx.notify();
         }
     }
@@ -668,6 +681,21 @@ impl Desktop {
             .py_1()
             .border_b_1()
             .border_color(cx.theme().border)
+            .when(
+                self.side_chat_summaries(parent).any(needs_attention),
+                |header| {
+                    header.child(control!(
+                        "Side chat needs input",
+                        div()
+                            .id("side-chat-attention")
+                            .child(sidebar::Section::Attention.icon(cx))
+                            .tooltip(|window, cx| {
+                                gpui_component::tooltip::Tooltip::new("Side chat needs input")
+                                    .build(window, cx)
+                            })
+                    ))
+                },
+            )
             .child(div().flex_1().min_w_0().overflow_hidden().map(|slot| {
                 if has_chats {
                     slot.child(control!("Switch side chat", picker))
@@ -710,9 +738,12 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let header = self.side_chat_header(parent, cx);
+        let panel = v_flex()
+            .border_t_1()
+            .border_color(cx.theme().sidebar_border)
+            .child(self.side_chat_header(parent, cx));
         let Some(side) = self.workspaces[parent].side_chats.active() else {
-            return v_flex().size_full().child(header);
+            return panel.flex_shrink_0();
         };
         let mut history = v_flex()
             .id("side-chat-history")
@@ -839,23 +870,39 @@ impl Desktop {
             );
         }
         let shortcut = self.settings.read(cx).preferences().send_shortcut;
-        v_flex().size_full().child(header).child(history).child(
-            Self::composer_surface(cx)
-                .flex_shrink_0()
-                .mx_2()
-                .mb_2()
-                .children(
-                    side.error
-                        .iter()
-                        .map(|error| conversation_error_response(error, cx)),
-                )
-                .child(self.message_input(suggestions::Composer::SideChat, &side.draft, window, cx))
-                .child(
-                    h_flex()
-                        .justify_end()
-                        .gap_2()
-                        .children(stop)
-                        .child(control!(
+        history = history.children(
+            side.error
+                .iter()
+                .map(|error| conversation_error_response(error, cx)),
+        );
+        panel
+            .flex_1()
+            // Keep the composer usable when the bottom panel shortens the sidebar overlay.
+            .min_h(rems(10.))
+            .overflow_hidden()
+            .child(history)
+            .child(
+                Self::composer_surface(cx)
+                    .flex_shrink_0()
+                    .p_2()
+                    .mx_2()
+                    .mb_2()
+                    .child(
+                        h_flex()
+                            .items_end()
+                            .gap_1()
+                            .child(
+                                self.message_input(
+                                    suggestions::Composer::SideChat,
+                                    &side.draft,
+                                    window,
+                                    cx,
+                                )
+                                .flex_1()
+                                .min_w_0(),
+                            )
+                            .children(stop)
+                            .child(control!(
                                 "Send side message",
                                 Self::send_icon(
                                     "send-side-chat",
@@ -867,8 +914,8 @@ impl Desktop {
                                     |view, _, window, cx| view.submit_side_chat(window, cx)
                                 ))
                             )),
-                ),
-        )
+                    ),
+            )
     }
 }
 

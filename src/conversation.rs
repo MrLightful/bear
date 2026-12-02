@@ -18,13 +18,13 @@ mod queue;
 mod side_chat;
 mod sidebar;
 mod skills;
-mod stash;
 mod suggestions;
 mod svg_preview;
 #[cfg(target_os = "macos")]
 mod terminal;
 #[cfg(target_os = "macos")]
 mod terminal_pane;
+mod thread_markers;
 mod traces;
 mod transcript;
 
@@ -140,7 +140,6 @@ enum WorkspaceTab {
     Overview,
     AllFiles,
     Changes,
-    SideChat,
 }
 
 impl WorkspaceTab {
@@ -149,7 +148,6 @@ impl WorkspaceTab {
             Self::Overview => "Overview",
             Self::AllFiles => "All files",
             Self::Changes => "Changes",
-            Self::SideChat => "Side chat",
         }
     }
 
@@ -157,7 +155,7 @@ impl WorkspaceTab {
         match self {
             Self::AllFiles => workspace.files.update(cx, |tree, cx| tree.refresh(cx)),
             Self::Changes => workspace.changes.update(cx, |panel, cx| panel.refresh(cx)),
-            Self::Overview | Self::SideChat => {}
+            Self::Overview => {}
         }
     }
 }
@@ -193,7 +191,8 @@ pub struct Desktop {
     project_launches: HashMap<ThreadId, PathBuf>,
     sidebar_saved_checkouts: Vec<PathBuf>,
     sidebar_checkout_lookup: Option<Task<()>>,
-    stash: stash::Stash,
+    stash: thread_markers::ThreadMarkers,
+    side_chat_requests: thread_markers::ThreadMarkers,
     agent_activity: agent_activity::AgentActivity,
     expanded_sections: HashMap<sidebar::Section, bool>,
     current: Option<ConversationDetail>,
@@ -348,7 +347,10 @@ impl Desktop {
             },
         )
         .detach();
-        let (stash, stash_error) = stash::Stash::load(state.join("stashed-conversations"));
+        let (stash, stash_error) =
+            thread_markers::ThreadMarkers::load(state.join("stashed-conversations"));
+        let (side_chat_requests, side_chat_requests_error) =
+            thread_markers::ThreadMarkers::load(state.join("side-chat-requests"));
         let mut view = Self {
             settings,
             show_settings: false,
@@ -363,7 +365,7 @@ impl Desktop {
             remote_projects: HashMap::new(),
             navigation: sidebar::Sidebar::new(288., cx),
             right_sidebar: sidebar::Sidebar::new(336., cx),
-            workspace_tab: WorkspaceTab::Changes,
+            workspace_tab: WorkspaceTab::Overview,
             overview: Default::default(),
             focus: cx.focus_handle(),
             workspaces: HashMap::new(),
@@ -378,6 +380,7 @@ impl Desktop {
             sidebar_saved_checkouts: Vec::new(),
             sidebar_checkout_lookup: None,
             stash,
+            side_chat_requests,
             agent_activity: agent_activity::AgentActivity::default(),
             expanded_sections: HashMap::new(),
             current: None,
@@ -519,14 +522,19 @@ impl Desktop {
             }));
         }
         view.report(restored.map(|_| ()), cx);
-        if let Some(error) = stash_error {
-            window.defer(cx, move |window, cx| {
-                window.push_notification(
-                    Notification::error(error.to_string())
-                        .title("Could not load stashed conversations"),
-                    cx,
-                );
-            });
+        for (error, title) in [
+            (stash_error, "Could not load stashed conversations"),
+            (
+                side_chat_requests_error,
+                "Could not load side chat requests",
+            ),
+        ] {
+            if let Some(error) = error {
+                window.defer(cx, move |window, cx| {
+                    window
+                        .push_notification(Notification::error(error.to_string()).title(title), cx);
+                });
+            }
         }
         view
     }
@@ -1934,8 +1942,6 @@ impl Desktop {
                     (WorkspaceTab::AllFiles, false) => "Show all files",
                     (WorkspaceTab::Changes, true) => "Hide changes",
                     (WorkspaceTab::Changes, false) => "Show changes",
-                    (WorkspaceTab::SideChat, true) => "Hide side chat",
-                    (WorkspaceTab::SideChat, false) => "Show side chat",
                 };
                 header
                     .children(self.pull_request_control(cx))
@@ -1968,16 +1974,10 @@ impl Desktop {
                     WorkspaceTab::Overview,
                     WorkspaceTab::AllFiles,
                     WorkspaceTab::Changes,
-                    WorkspaceTab::SideChat,
                 ]
                 .into_iter()
                 .map(|tab| {
                     let label = tab.label();
-                    let needs_attention = tab == WorkspaceTab::SideChat
-                        && self
-                            .current
-                            .as_ref()
-                            .is_some_and(|thread| self.side_chat_needs_input(&thread.id));
                     control!(
                         format!("{label} tab"),
                         Button::new(label)
@@ -1994,9 +1994,6 @@ impl Desktop {
                                     )
                                 }
                             )
-                            .when(needs_attention, |button| button
-                                .icon(sidebar::Section::Attention.icon(cx))
-                                .tooltip("Side chat needs input"))
                             .ghost()
                             .small()
                             .px_1p5()
@@ -2007,16 +2004,11 @@ impl Desktop {
                                     .bg(cx.theme().sidebar_accent)
                                     .text_color(cx.theme().sidebar_accent_foreground)
                             })
-                            .on_click(cx.listener(move |view, _, window, cx| {
+                            .on_click(cx.listener(move |view, _, _, cx| {
                                 view.workspace_tab = tab;
                                 if let Some(thread) = &view.current {
                                     let workspace = &view.workspaces[&thread.id];
                                     tab.refresh(workspace, cx);
-                                    if tab == WorkspaceTab::SideChat
-                                        && let Some(side) = workspace.side_chats.active()
-                                    {
-                                        side.draft.focus_handle(cx).focus(window);
-                                    }
                                 }
                                 cx.notify();
                             }))
@@ -2901,9 +2893,6 @@ impl Render for Desktop {
                             .into_any_element(),
                         WorkspaceTab::AllFiles => workspace.files.clone().into_any_element(),
                         WorkspaceTab::Changes => workspace.changes.clone().into_any_element(),
-                        WorkspaceTab::SideChat => self
-                            .side_chat_panel(&thread.id, px(right_width), window, cx)
-                            .into_any_element(),
                     };
                     layout.child(
                         div()
@@ -2927,8 +2916,28 @@ impl Render for Desktop {
                                     .border_l_1()
                                     .border_color(cx.theme().sidebar_border)
                                     .bg(cx.theme().sidebar)
-                                    .child(self.workspace_tabs(right_width, workspace, cx))
-                                    .child(div().flex_1().min_h_0().overflow_hidden().child(panel)),
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_h_0()
+                                            .overflow_hidden()
+                                            .child(self.workspace_tabs(right_width, workspace, cx))
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_h_0()
+                                                    .overflow_hidden()
+                                                    .child(panel),
+                                            ),
+                                    )
+                                    .when(self.shows_side_chat(&thread.id), |sidebar| {
+                                        sidebar.child(self.side_chat_panel(
+                                            &thread.id,
+                                            px(right_width),
+                                            window,
+                                            cx,
+                                        ))
+                                    }),
                             ),
                     )
                 },
@@ -2942,7 +2951,6 @@ impl Render for Desktop {
                         WorkspaceTab::Overview => "Resize overview",
                         WorkspaceTab::AllFiles => "Resize all files",
                         WorkspaceTab::Changes => "Resize changes",
-                        WorkspaceTab::SideChat => "Resize side chat",
                     };
                     layout.child(
                         SidebarEdge::Right
