@@ -53,19 +53,20 @@ If a conversation's checkout was moved or deleted, Bear shows its saved path. Re
 
 ## Keyboard shortcuts
 
-The **Bear** and **View** menus on macOS list shortcuts for conversation and workspace actions. Use Ctrl in place of ⌘ on Linux and Windows.
+The **Bear** and **View** menus on macOS list shortcuts for conversation and workspace actions. On Windows and Linux, use Ctrl for ⌘ and Alt for ⌥.
 
 | Shortcut | Action |
 | --- | --- |
 | ⌘B | Show or hide the conversations sidebar. |
-| ⌘⇧B | Show or hide the current conversation’s workspace sidebar. |
+| ⌘⌥B | Show or hide the current conversation’s workspace sidebar. |
+| ⌘J | Show or hide the bottom panel. |
 | Ctrl+Tab / Ctrl+Shift+Tab | Cycle forward or backward through Chat and open document tabs. |
 | ⌘⇧J | Open Chat and jump to the latest message. |
 | ⌘⇧K | Stop the current thread and pause its queued messages. |
 
 ## Run a project action
 
-Expand **Terminal** in the right sidebar. Click **+** beside the tabs to open another shell. Open the menu beside the play button and choose **Configure** to add or edit named shell commands. You can also manage them under **Settings → Projects → Actions**. The first action is the default. Use **Make default** to move another action onto the play button.
+Select **Terminal** in the bottom panel. Click **+** beside the tabs to open another shell. Open the menu beside the play button and choose **Configure** to add or edit named shell commands. You can also manage them under **Settings → Projects → Actions**. The first action is the default. Use **Make default** to move another action onto the play button.
 
 Click play or choose an action from the menu to run its command immediately in a new terminal tab in the conversation’s checkout. A new worktree uses the actions from the saved project you selected. Other linked worktrees can use the main checkout’s actions.
 

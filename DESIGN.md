@@ -116,7 +116,7 @@ components:
 
 **Creative North Star: "Quiet Workbench"**
 
-Bear is quiet, compact, and direct. The conversation occupies the center, with task navigation on the left and files, changes, and traces on the right. The app uses subtle shifts in surface tone and compact controls to keep attention on the current task.
+Bear is quiet, compact, and direct. The conversation occupies the center, with task navigation on the left, workspace tools on the right, and Terminal, Traces, and Background below the conversation and documents. The app uses subtle shifts in surface tone and compact controls to keep attention on the current task.
 
 Meaningful state gets a stronger signal. A primary action has a high-contrast fill, an active row has a tonal highlight, and an attention item pairs a colored icon with a label and a reason.
 
@@ -150,7 +150,7 @@ Assistant Markdown uses a line-height multiplier of 1.55. Markdown file previews
 
 ## Layout
 
-The window opens at 1120 × 740 with a 640 × 440 minimum. The sidebars start from preferred widths of 288 and 336 and can be resized. Below 900 logical pixels, the right sidebar defaults closed and overlays the workspace when opened. In wider windows it shares the row with the main pane.
+The window opens at 1120 × 740 with a 640 × 440 minimum. The sidebars start from preferred widths of 288 and 336 and can be resized. Below 900 logical pixels, the right sidebar defaults closed and overlays the workspace when opened. In wider windows it shares the row with the main pane. The bottom panel keeps its tab strip visible when collapsed. In narrow windows the right sidebar overlay ends above the bottom panel.
 
 The launch form and composer column cap at 736 pixels, assistant responses at 700, and settings at 720. Outgoing messages align right and cap at 88% of the content width or 620 pixels, whichever is smaller. Toolbar controls wrap as space tightens. Compact gaps group related controls, with larger insets around the composer and settings content. [Workspace](src/conversation.rs) · [Sidebar sizing](src/conversation/sidebar.rs) · [Transcript](src/conversation/transcript.rs) · [Settings](src/settings.rs) · [Window](src/main.rs)
 

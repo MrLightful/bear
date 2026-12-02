@@ -1,6 +1,5 @@
 use super::*;
 use crate::github::{github_api_origin, github_authorization};
-use huggler::RunStatus;
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -123,15 +122,6 @@ fn section(header: Div, cx: &App) -> Div {
         .border_color(cx.theme().sidebar_border)
         .pt_2()
         .child(header)
-}
-
-fn run_label(status: RunStatus) -> Option<&'static str> {
-    match status {
-        RunStatus::Starting => Some("Starting"),
-        RunStatus::Running => Some("Running"),
-        RunStatus::Waiting => Some("Waiting"),
-        _ => None,
-    }
 }
 
 impl Desktop {
@@ -302,38 +292,6 @@ impl Desktop {
             .gap_2()
             .child(heading(name).min_w_0().truncate())
             .child(details);
-        let mut processes = Vec::new();
-        if let Some(status) = thread
-            .foreground_run
-            .as_ref()
-            .and_then(|run| run_label(run.status))
-        {
-            processes.push(hint(format!("Conversation agent · {status}"), cx).into_any_element());
-        }
-        for side in self
-            .threads
-            .iter()
-            .filter(|side| side_chat::side_chat_parent(&side.id) == Some(thread.id.0.as_str()))
-        {
-            if let Some(status) = side.status.and_then(run_label) {
-                processes.push(hint(format!("{} · {status}", side.name), cx).into_any_element());
-            }
-        }
-        if self
-            .threads
-            .iter()
-            .any(|summary| summary.id == thread.id && summary.active_children)
-        {
-            processes.push(hint("Delegated agent work active", cx).into_any_element());
-        }
-        #[cfg(target_os = "macos")]
-        processes.extend(workspace.terminal.running_rows(&thread.id, cx));
-        let activity = section(section_heading("Background"), cx)
-            .when(processes.is_empty(), |section| {
-                section.child(hint("No active processes", cx))
-            })
-            .children(processes);
-
         let prs = section(section_heading("Pull requests"), cx).child(
             match self.overview.repositories.as_ref().filter(|_| current) {
                 None => hint("Loading pull requests…", cx),
@@ -417,8 +375,7 @@ impl Desktop {
                         let panel = panel.child(self.overview_actions(thread, cx));
                         panel
                     })
-                    .child(prs)
-                    .child(activity),
+                    .child(prs),
             )
     }
 
