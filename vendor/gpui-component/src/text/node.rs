@@ -6,9 +6,9 @@ use std::{
 
 use gpui::{
     AnyElement, App, DefiniteLength, Div, Element, ElementId, FontStyle, FontWeight, Half,
-    HighlightStyle, InteractiveElement as _, IntoElement, Length, ListState, ObjectFit,
-    ParentElement, SharedString, SharedUri, StatefulInteractiveElement, Styled, StyledImage as _,
-    TextAlign, Window, div, img, prelude::FluentBuilder as _, px, relative, rems,
+    HighlightStyle, InteractiveElement as _, IntoElement, ListState, ObjectFit, ParentElement,
+    SharedString, SharedUri, StatefulInteractiveElement, Styled, StyledImage as _, TextAlign,
+    Window, div, img, prelude::FluentBuilder as _, px, relative, rems,
 };
 use markdown::mdast;
 use ropey::Rope;
@@ -1010,113 +1010,51 @@ impl Node {
     }
 
     fn render_table(
-        item: &Node,
+        table: &Table,
         node_cx: &NodeContext,
         window: &mut Window,
         cx: &mut App,
     ) -> impl IntoElement {
-        const DEFAULT_LENGTH: usize = 5;
-        const MAX_LENGTH: usize = 150;
-        let col_lens = match item {
-            Node::Table(table) => {
-                let mut col_lens = vec![];
-                for row in table.children.iter() {
-                    for (ix, cell) in row.children.iter().enumerate() {
-                        if col_lens.len() <= ix {
-                            col_lens.push(DEFAULT_LENGTH);
-                        }
-
-                        let len = cell.children.text_len();
-                        if len > col_lens[ix] {
-                            col_lens[ix] = len;
-                        }
-                    }
+        let columns = table
+            .children
+            .iter()
+            .map(|row| row.children.len())
+            .max()
+            .unwrap_or(0);
+        let border = cx.theme().border;
+        let mut grid = div()
+            .id("table")
+            .grid()
+            .grid_cols(columns.min(u16::MAX as usize) as u16)
+            .border_1()
+            .border_color(border)
+            .rounded(cx.theme().radius);
+        for (row_index, row) in table.children.iter().enumerate() {
+            for index in 0..columns {
+                let mut cell = div()
+                    .id(("cell", row_index * columns + index))
+                    .min_w_0()
+                    .px_2()
+                    .py_1()
+                    .when(index + 1 < columns, |cell| cell.border_r_1())
+                    .when(row_index + 1 < table.children.len(), |cell| {
+                        cell.border_b_1()
+                    })
+                    .border_color(border)
+                    .text_align(match table.column_align(index) {
+                        ColumnumnAlign::Left => TextAlign::Left,
+                        ColumnumnAlign::Center => TextAlign::Center,
+                        ColumnumnAlign::Right => TextAlign::Right,
+                    })
+                    .whitespace_normal();
+                if let Some(content) = row.children.get(index) {
+                    cell = cell.child(content.children.render(node_cx, window, cx));
                 }
-                col_lens
+                grid = grid.child(cell);
             }
-            _ => vec![],
-        };
-
-        match item {
-            Node::Table(table) => div()
-                .pb(rems(1.))
-                .w_full()
-                .child(
-                    div()
-                        .id("table")
-                        .w_full()
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .rounded(cx.theme().radius)
-                        .children({
-                            let mut rows = Vec::with_capacity(table.children.len());
-                            for (row_ix, row) in table.children.iter().enumerate() {
-                                rows.push(
-                                    div()
-                                        .id("row")
-                                        .w_full()
-                                        .when(row_ix < table.children.len() - 1, |this| {
-                                            this.border_b_1()
-                                        })
-                                        .border_color(cx.theme().border)
-                                        .flex()
-                                        .flex_row()
-                                        .children({
-                                            let mut cells = Vec::with_capacity(row.children.len());
-                                            for (ix, cell) in row.children.iter().enumerate() {
-                                                let align = table.column_align(ix);
-                                                let is_last_col = ix == row.children.len() - 1;
-                                                let len = col_lens
-                                                    .get(ix)
-                                                    .copied()
-                                                    .unwrap_or(MAX_LENGTH)
-                                                    .min(MAX_LENGTH);
-
-                                                cells.push(
-                                                    div()
-                                                        .id("cell")
-                                                        .flex()
-                                                        .when(
-                                                            align == ColumnumnAlign::Center,
-                                                            |this| {
-                                                                this.justify_center()
-                                                                    .text_align(TextAlign::Center)
-                                                            },
-                                                        )
-                                                        .when(
-                                                            align == ColumnumnAlign::Right,
-                                                            |this| {
-                                                                this.justify_end()
-                                                                    .text_align(TextAlign::Right)
-                                                            },
-                                                        )
-                                                        .w(Length::Definite(relative(len as f32)))
-                                                        .min_w_0()
-                                                        .px_2()
-                                                        .py_1()
-                                                        .when(!is_last_col, |this| {
-                                                            this.border_r_1()
-                                                                .border_color(cx.theme().border)
-                                                        })
-                                                        .whitespace_normal()
-                                                        .child(
-                                                            cell.children
-                                                                .render(node_cx, window, cx)
-                                                                .min_w_0()
-                                                                .max_w(relative(1.)),
-                                                        ),
-                                                )
-                                            }
-                                            cells
-                                        }),
-                                )
-                            }
-                            rows
-                        }),
-                )
-                .into_any_element(),
-            _ => div().into_any_element(),
         }
+
+        div().flex().flex_col().w_full().pb(rems(1.)).child(grid)
     }
 
     pub(super) fn render_root(
@@ -1260,7 +1198,7 @@ impl Node {
                 })
                 .into_any_element(),
             Node::CodeBlock(code_block) => code_block.render(&options, node_cx, window, cx),
-            Node::Table { .. } => Self::render_table(self, node_cx, window, cx).into_any_element(),
+            Node::Table(table) => Self::render_table(table, node_cx, window, cx).into_any_element(),
             Node::Divider => div()
                 .pb(mb)
                 .child(div().id("divider").bg(cx.theme().border).h(px(2.)))
