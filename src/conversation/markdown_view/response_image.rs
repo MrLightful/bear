@@ -226,20 +226,23 @@ pub(super) fn render(
             let width = size.width.0 as f32;
             let height = size.height.0 as f32;
             let ratio = width / height;
-            let mut frame = div().relative().w_full();
-            frame.style().aspect_ratio = Some(ratio);
-            let frame = frame
-                .id(SharedString::from(id.to_owned()))
+            // Resolve the preview width cap and aspect ratio on the same box.
+            let mut frame = div()
+                .relative()
+                .w_full()
+                .max_w(px(width.min(ratio * 560.)))
                 .child(img(image.clone()).absolute().size_full());
-            let frame = image_action(frame, link, &source, images);
+            frame.style().aspect_ratio = Some(ratio);
+            #[cfg(all(feature = "qualification", target_os = "macos"))]
+            let frame = crate::qualification::observe(
+                SharedString::from(format!("response-image/{label}")),
+                frame,
+            );
+            let frame = frame.id(SharedString::from(id.to_owned()));
             v_flex()
                 .w_full()
                 .gap_1()
-                .child(
-                    control!(format!("response-image/{label}"), frame)
-                        .w_full()
-                        .max_w(px(width.min(ratio * 560.))),
-                )
+                .child(image_action(frame, link, &source, images))
                 .when(!alt.trim().is_empty(), |image| {
                     image.child(
                         div()
