@@ -16,6 +16,7 @@ use turn_rail::TurnPreview;
 const GUTTER: Pixels = px(20.);
 // Markdown must measure at the final width so wrapped lines clear the footer.
 const MAX_RESPONSE_WIDTH: Pixels = px(700.);
+const COPY_FEEDBACK: Duration = Duration::from_secs(2);
 #[cfg(all(feature = "qualification", target_os = "macos"))]
 const SCREENSHOT_TIMESTAMP_MS: i64 = 1_735_732_800_000; // January 1, 2025 at noon UTC.
 #[cfg(all(feature = "qualification", target_os = "macos"))]
@@ -751,24 +752,47 @@ impl Desktop {
         };
         let thread = thread.id.clone();
         let id = id.clone();
-        let copy_button = copy_button(&group).on_click(cx.listener(move |view, _, _, cx| {
-            let result = if truncated {
-                view.runtime.read_message_body(&thread, &id)
-            } else {
-                Ok(copy.clone())
-            };
-            match result {
-                Ok(text) => {
-                    let text = if assistant && truncated {
-                        follow_ups::split(&text).0.to_owned()
-                    } else {
-                        text
-                    };
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+        let copy_id = SharedString::from(format!("copy-{group}"));
+        let copied_at = window.use_keyed_state(copy_id.clone(), cx, |_, _| None::<Instant>);
+        let copied = copied_at
+            .read(cx)
+            .is_some_and(|at| at.elapsed() < COPY_FEEDBACK);
+        let (icon, tooltip) = if copied {
+            (IconName::Check, "Copied")
+        } else {
+            (IconName::Copy, "Copy")
+        };
+        let copy_button = Button::new(copy_id)
+            .ghost()
+            .small()
+            .compact()
+            .icon(icon)
+            .tooltip(tooltip)
+            .on_click(cx.listener(move |view, _, _, cx| {
+                let result = if truncated {
+                    view.runtime.read_message_body(&thread, &id)
+                } else {
+                    Ok(copy.clone())
+                };
+                match result {
+                    Ok(text) => {
+                        let text = if assistant && truncated {
+                            follow_ups::split(&text).0.to_owned()
+                        } else {
+                            text
+                        };
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        copied_at.update(cx, |at, _| *at = Some(Instant::now()));
+                        cx.notify();
+                        cx.spawn(async |view, cx| {
+                            cx.background_executor().timer(COPY_FEEDBACK).await;
+                            let _ = view.update(cx, |_, cx| cx.notify());
+                        })
+                        .detach();
+                    }
+                    Err(error) => view.report(Err(error), cx),
                 }
-                Err(error) => view.report(Err(error), cx),
-            }
-        }));
+            }));
         let metadata = message_footer(
             &group,
             message.origin.is_some().then_some(author),
@@ -1250,15 +1274,6 @@ fn format_duration(ms: i64) -> String {
     } else {
         format!("{seconds}.{tenths}s")
     }
-}
-
-fn copy_button(group: &str) -> Button {
-    Button::new(SharedString::from(format!("copy-{group}")))
-        .ghost()
-        .small()
-        .compact()
-        .icon(IconName::Copy)
-        .tooltip("Copy")
 }
 
 fn message_footer(
