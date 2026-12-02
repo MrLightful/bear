@@ -102,6 +102,14 @@ impl Filter {
     }
 }
 
+pub(crate) fn clear_thread_approvals(state: &std::path::Path, thread: &str) -> anyhow::Result<()> {
+    let file = state.join("file-approvals.json");
+    if file.try_exists()? {
+        approvals::save(&file, thread, &Approvals::new())?;
+    }
+    Ok(())
+}
+
 impl Changes {
     pub fn new(
         root: PathBuf,

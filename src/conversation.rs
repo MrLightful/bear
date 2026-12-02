@@ -188,6 +188,7 @@ pub struct Desktop {
     scratch_root: PathBuf,
     threads: Vec<ConversationSummary>,
     sidebar_checkouts: HashMap<ThreadId, Option<sidebar::ConversationCheckout>>,
+    project_launches: HashMap<ThreadId, PathBuf>,
     sidebar_saved_checkouts: Vec<PathBuf>,
     sidebar_checkout_lookup: Option<Task<()>>,
     stash: stash::Stash,
@@ -292,6 +293,24 @@ impl Desktop {
             window,
             move |view: &mut Self, _, event, window, cx| {
                 match event {
+                    SettingsEvent::DeleteProject(id) => view.delete_project(&id, window, cx),
+                    SettingsEvent::ProjectArchived(id) => {
+                        view.hide_archived_project(&id, window, cx)
+                    }
+                    SettingsEvent::NewProjectConversation(id) => {
+                        view.new_conversation(false, window, cx);
+                        view.choose_checkout(
+                            projects::CheckoutSelection::Project(id.clone()),
+                            window,
+                            cx,
+                        );
+                    }
+                    SettingsEvent::OpenProjectConversation(id) => {
+                        if !view.project_is_archived(id, cx) && view.leave_settings(cx) {
+                            let result = view.select(id.clone(), window, cx);
+                            view.report(result, cx);
+                        }
+                    }
                     SettingsEvent::Back => {
                         if view.leave_settings(cx) {
                             view.focus_workspace(window, cx);
@@ -352,6 +371,7 @@ impl Desktop {
             selection_file: state.join("selected-thread"),
             threads: Vec::new(),
             sidebar_checkouts: HashMap::new(),
+            project_launches: HashMap::new(),
             sidebar_saved_checkouts: Vec::new(),
             sidebar_checkout_lookup: None,
             stash,
@@ -415,10 +435,10 @@ impl Desktop {
         };
         cx.subscribe(&view.checkout, |view, input, event, cx| {
             if matches!(event, InputEvent::Change) {
-                if view.picked_checkout.as_ref().is_some_and(|selection| {
-                    selection.path().as_os_str()
+                if view.picked_checkout.is_some()
+                    && view.launch_checkout(cx).as_os_str()
                         != std::ffi::OsStr::new(input.read(cx).value().as_str())
-                }) {
+                {
                     view.picked_checkout = None;
                 }
                 if view.current.is_none() {
@@ -682,11 +702,12 @@ impl Desktop {
     fn restore(&mut self, window: &mut Window, cx: &mut Context<Self>) -> huggler::Result<i64> {
         let list = self.runtime.conversation_list()?;
         self.threads = list.threads;
+        let migration_error = self.migrate_project_membership(cx).err();
         let saved = fs::read_to_string(&self.selection_file).ok();
         let mut threads = self
             .threads
             .iter()
-            .filter(|t| !side_chat::is_side_chat(&t.id));
+            .filter(|t| !side_chat::is_side_chat(&t.id) && !self.project_is_archived(&t.id, cx));
         let selected = threads
             .clone()
             .find(|t| Some(&t.id.0) == saved.as_ref())
@@ -697,6 +718,9 @@ impl Desktop {
             self.starter.focus_handle(cx).focus(window);
             self.load_launch_branches(false, cx);
             self.preload_models(cx);
+        }
+        if let Some(error) = migration_error {
+            self.report_error(format!("Could not migrate saved projects. {error:#}"), cx);
         }
         Ok(list.revision)
     }
@@ -1043,7 +1067,16 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let path = selection.path().clone();
+        let path = match &selection {
+            projects::CheckoutSelection::Checkout(path) => path.clone(),
+            projects::CheckoutSelection::Project(id) => self
+                .settings
+                .read(cx)
+                .project(id)
+                .and_then(|project| project.repositories.first())
+                .cloned()
+                .unwrap_or_default(),
+        };
         let changed = self.picked_checkout.as_ref() != Some(&selection);
         self.picked_checkout = Some(selection);
         if self.checkout.read(cx).value().as_str() != path.to_string_lossy().as_ref() {
@@ -1217,7 +1250,7 @@ impl Desktop {
         let checkout = self.launch_checkout(cx);
         let repositories = self
             .launch_project(cx)
-            .filter(|project| !project.repositories.is_empty())
+            .filter(|project| project.repositories.len() > 1)
             .map(|project| project.checkouts().cloned().collect::<Vec<_>>())
             .unwrap_or_default();
         let workspace_mode = if !repositories.is_empty() {
@@ -1233,6 +1266,7 @@ impl Desktop {
             derive_title,
             message,
             project_name: self.launch_project_name(cx),
+            project_id: self.launch_project(cx).map(|project| project.id.clone()),
             checkout,
             checkout_root: None,
             repositories,
@@ -1279,6 +1313,7 @@ impl Desktop {
             name,
             derive_title,
             project_name,
+            project_id,
             message,
             checkout,
             checkout_root,
@@ -1306,6 +1341,27 @@ impl Desktop {
         let scratch = checkout.as_os_str().is_empty();
         let runtime = self.runtime.clone();
         let id = ThreadId(saved_draft.unwrap_or_else(Uuid::new_v4).to_string());
+        if let Some(project) = &project_id
+            && let Err(error) = self.settings.update(cx, |settings, cx| {
+                settings.assign_thread_project(&id, project, cx)
+            })
+        {
+            if let Some(draft) = saved_draft {
+                self.backlog
+                    .errors
+                    .insert(draft, DraftError::Delivery(error.to_string()));
+            } else {
+                self.starter_attachments = attachments;
+                self.starter
+                    .update(cx, |input, cx| input.set_value(message, window, cx));
+                self.report_error(error.to_string(), cx);
+            }
+            cx.notify();
+            return;
+        }
+        if let Some(project) = &project_id {
+            self.project_launches.insert(id.clone(), project.clone());
+        }
         if let Some(draft) = saved_draft {
             self.backlog.sending = Some(draft);
         }
@@ -1505,6 +1561,7 @@ impl Desktop {
             }
             let result = launch.await;
             let _ = view.update_in(cx, |v, w, cx| {
+                v.project_launches.remove(&id);
                 let still_open = v.launching.as_ref().is_some_and(|p| p.thread == id);
                 if still_open {
                     v.launching = None;
@@ -1538,6 +1595,7 @@ impl Desktop {
                                     .update(cx, |input, cx| input.set_value(message, w, cx));
                             }
                             if still_open
+                                && !v.project_is_archived(&id, cx)
                                 && !v.showing_settings_or_skills()
                                 && !v.show_archive
                                 && (v.backlog.open == saved_draft.is_some())
@@ -1588,7 +1646,17 @@ impl Desktop {
                             v.starter
                                 .update(cx, |input, cx| input.set_value(message, w, cx));
                         }
-                        let error = format!("Could not open {launch_name}. {error}");
+                        let mut error = format!("Could not open {launch_name}. {error}");
+                        if saved_draft.is_none()
+                            && project_id.is_some()
+                            && let Err(cleanup) = v
+                                .settings
+                                .update(cx, |settings, cx| settings.clear_thread_project(&id, cx))
+                        {
+                            error.push_str(&format!(
+                                " Could not clear project membership. {cleanup}"
+                            ));
+                        }
                         if let Some(draft) = saved_draft {
                             v.backlog.errors.insert(draft, DraftError::Delivery(error));
                         } else {
@@ -1817,7 +1885,7 @@ impl Desktop {
     fn workspace_header(&self, navigation_open: bool, right_open: bool, cx: &Context<Self>) -> Div {
         let (project, title) = match &self.current {
             Some(thread) => (
-                self.workspace_project_name(&self.workspaces[&thread.id], cx),
+                self.workspace_project_name(&thread.id, &self.workspaces[&thread.id], cx),
                 thread.name.as_str(),
             ),
             None => (self.launch_project_name(cx), "Create"),
@@ -2155,9 +2223,7 @@ impl Desktop {
                                     .icon(IconName::FolderOpen)
                                     .tooltip("Browse")
                                     .disabled(browsing)
-                                    .on_click(
-                                        cx.listener(|v, _, w, cx| v.browse_project(false, w, cx))
-                                    )
+                                    .on_click(cx.listener(|v, _, w, cx| v.browse_project(w, cx)))
                             )),
                     ),
             )
@@ -2580,13 +2646,37 @@ impl Render for Desktop {
                                                 .ghost()
                                                 .icon(IconName::Settings)
                                                 .label("Settings")
-                                                .selected(self.show_settings)
+                                                .selected(
+                                                    self.show_settings
+                                                        && !self
+                                                            .settings
+                                                            .read(cx)
+                                                            .showing_projects()
+                                                )
                                                 .on_click(cx.listener(|view, _, w, cx| {
                                                     view.open_settings(
                                                         SettingsTarget::Overview,
                                                         w,
                                                         cx,
                                                     )
+                                                }))
+                                        ))
+                                        .child(control!(
+                                            "Open projects",
+                                            Button::new("projects")
+                                                .small()
+                                                .compact()
+                                                .w_full()
+                                                .ghost()
+                                                .justify_start()
+                                                .icon(IconName::Folder)
+                                                .label("Projects")
+                                                .on_click(cx.listener(|view, _, w, cx| {
+                                                    view.open_settings(
+                                                        SettingsTarget::Projects,
+                                                        w,
+                                                        cx,
+                                                    );
                                                 }))
                                         ))
                                         .child(control!(
@@ -2696,8 +2786,25 @@ impl Render for Desktop {
                     )
                     .child(if self.show_settings {
                         let toggle = self.navigation_toggle(navigation_open, cx);
+                        let threads = self.settings.read(cx).detail_project_id().map_or_else(
+                            Vec::new,
+                            |id| {
+                                self.threads
+                                    .iter()
+                                    .filter(|thread| {
+                                        !side_chat::is_side_chat(&thread.id)
+                                            && self
+                                                .conversation_project(&thread.id, cx)
+                                                .is_some_and(|project| project.id == id)
+                                    })
+                                    .map(|thread| (thread.id.clone(), thread.name.clone()))
+                                    .collect()
+                            },
+                        );
                         self.settings
-                            .update(cx, |settings, cx| settings.panel(toggle, window, cx))
+                            .update(cx, |settings, cx| {
+                                settings.panel(toggle, threads, window, cx)
+                            })
                             .into_any_element()
                     } else if self.show_skills {
                         self.skills_page(navigation_open, cx).into_any_element()

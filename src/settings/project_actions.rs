@@ -25,23 +25,18 @@ impl ActionEditor {
 }
 
 impl Settings {
-    pub(crate) fn open_project_actions(
+    pub(crate) fn open_project_details(
         &mut self,
         root: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.action_project = root;
-        self.show_page(Page::ProjectActions, window, cx);
+        self.detail_project = root;
+        self.action_editor = None;
+        self.project_editor = None;
+        self.show_page(Page::ProjectDetails, window, cx);
         self.error = None;
         cx.notify();
-    }
-
-    fn action_project(&self) -> Option<&SavedProject> {
-        self.prefs
-            .projects
-            .iter()
-            .find(|project| project.root == self.action_project)
     }
 
     fn edit_project_action(
@@ -50,7 +45,7 @@ impl Settings {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let action = index.and_then(|index| self.action_project()?.actions.get(index));
+        let action = index.and_then(|index| self.project(&self.detail_project)?.actions.get(index));
         let name = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Run")
@@ -91,11 +86,11 @@ impl Settings {
         let project_index = prefs
             .projects
             .iter()
-            .position(|project| project.root == self.action_project)
+            .position(|project| project.id == self.detail_project)
             .unwrap_or_else(|| {
                 prefs
                     .projects
-                    .push(SavedProject::new(self.action_project.clone()));
+                    .push(SavedProject::new(self.detail_project.clone()));
                 prefs.projects.len() - 1
             });
         let actions = &mut prefs.projects[project_index].actions;
@@ -119,7 +114,7 @@ impl Settings {
         if let Some(project) = prefs
             .projects
             .iter_mut()
-            .find(|project| project.root == self.action_project)
+            .find(|project| project.id == self.detail_project)
         {
             update(&mut project.actions);
             let _ = self.persist_projects(prefs, cx);
@@ -127,24 +122,12 @@ impl Settings {
     }
 
     pub(super) fn project_actions_panel(&self, cx: &Context<Self>) -> Div {
-        let project = self.action_project();
-        let name = project
-            .map(|project| project.name.as_str())
-            .or_else(|| {
-                self.action_project
-                    .file_name()
-                    .and_then(|name| name.to_str())
-            })
-            .unwrap_or("Project");
-        let actions = project.map_or(&[][..], |project| project.actions.as_slice());
+        let actions = self
+            .project(&self.detail_project)
+            .map_or(&[][..], |project| project.actions.as_slice());
         let mut panel = v_flex()
             .gap_3()
-            .child(
-                v_flex()
-                    .gap_0p5()
-                    .child(heading(name.to_owned()))
-                    .child(hint(self.action_project.display().to_string(), cx)),
-            )
+            .child(heading("Terminal actions"))
             .child(hint(
                 "The default action appears on the terminal’s play button.",
                 cx,

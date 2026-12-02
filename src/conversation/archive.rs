@@ -242,7 +242,10 @@ impl Desktop {
             .threads
             .iter()
             .enumerate()
-            .filter_map(|(index, thread)| sidebar::is_archived(thread).then_some(index))
+            .filter_map(|(index, thread)| {
+                (sidebar::is_archived(thread) && !self.project_is_archived(&thread.id, cx))
+                    .then_some(index)
+            })
             .collect();
         let columns = Columns::new(width);
         let empty = rows.is_empty();
@@ -452,6 +455,9 @@ impl Desktop {
         metadata: Option<&Metadata>,
         cx: &App,
     ) -> Option<String> {
+        if let Some(project) = self.conversation_project(id, cx) {
+            return Some(project.name.clone());
+        }
         let checkout = self.sidebar_checkouts.get(id)?.as_ref()?;
         if checkout.root.starts_with(&self.scratch_root) {
             return Some("Scratch".into());
@@ -476,5 +482,12 @@ fn line_count(count: usize) -> String {
         count.to_string()
     } else {
         format!("{:.1}k", count as f64 / 1_000.)
+    }
+}
+
+pub(super) fn remove_thread_metadata(state: &Path, thread: &ThreadId) -> std::io::Result<()> {
+    match fs::remove_file(Metadata::path(state, thread)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
     }
 }

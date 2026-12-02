@@ -255,7 +255,9 @@ def check(binary):
         run_window(binary, state, [
             {"click": "Resume queue"}, {"see": "Codex/Reviewed the staged result."},
             {"click": "Create"}, {"click": "Choose project"},
-            {"next_file_selection": [str(checkout)]}, {"click": "Add project"},
+            {"click": "Add project"}, {"click": "Project name"}, {"type": "checkout"},
+            {"click": "Create project"}, {"next_file_selection": [str(checkout)]},
+            {"click": "Attach repositories/checkout"}, {"click": "New conversation"},
             {"see": "From main (remote)"}, {"click": "First message"}, {"type": "Please start from default @base-only"},
             {"see": "suggestion/base-only.txt"}, {"absent": "suggestion/base-only-link.txt"}, {"key": "enter"},
             {"click": "Send first message"}, {"see": "Codex/Started from the default branch."},

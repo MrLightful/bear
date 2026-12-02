@@ -97,6 +97,16 @@ fn worktree_record(state: &Path, thread: &ThreadId) -> anyhow::Result<PathBuf> {
     Ok(state.join("worktree-history").join(format!("{id}.json")))
 }
 
+pub(super) fn remove_thread_metadata(state: &Path, thread: &ThreadId) -> std::io::Result<()> {
+    let Ok(path) = worktree_record(state, thread) else {
+        return Ok(());
+    };
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
 pub(super) fn worktree_setup(current: WorktreeStage, title: Option<&str>, cx: &App) -> Div {
     let theme = cx.theme();
     let heading = if current == WorktreeStage::Ready {

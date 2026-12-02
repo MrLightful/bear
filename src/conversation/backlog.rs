@@ -21,6 +21,8 @@ pub(super) struct LaunchDraft {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub repositories: Vec<PathBuf>,
     pub project_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<PathBuf>,
     pub workspace_mode: WorkspaceMode,
     pub selected_branch: Option<git::Branch>,
     pub branch: String,
@@ -162,7 +164,7 @@ impl Desktop {
             .with_extension("draft")
     }
 
-    fn load_backlog(&mut self) -> anyhow::Result<()> {
+    pub(super) fn load_backlog(&mut self) -> anyhow::Result<()> {
         self.backlog.entries.clear();
         let directory = match fs::read_dir(self.backlog_dir()) {
             Ok(directory) => directory,
@@ -310,7 +312,16 @@ impl Desktop {
         }
         self.backlog.errors.remove(&id);
         match SavedDraft::read(&self.backlog_path(id)).context("Could not read the saved draft") {
-            Ok((draft, attachments)) => self.start_launch(draft, attachments, Some(id), window, cx),
+            Ok((mut draft, attachments)) => {
+                let project = self.draft_project(id, &draft, cx);
+                if project.is_some_and(|project| project.archived) {
+                    return;
+                }
+                if draft.project_id.is_none() {
+                    draft.project_id = project.map(|project| project.id.clone());
+                }
+                self.start_launch(draft, attachments, Some(id), window, cx);
+            }
             Err(error) => {
                 self.backlog
                     .errors
@@ -529,8 +540,56 @@ impl Desktop {
             )
     }
 
+    fn draft_project<'a>(
+        &self,
+        id: Uuid,
+        launch: &LaunchDraft,
+        cx: &'a App,
+    ) -> Option<&'a crate::settings::projects::SavedProject> {
+        let settings = self.settings.read(cx);
+        match &launch.project_id {
+            Some(id) => settings.project(id),
+            None => settings.thread_project(
+                &ThreadId(id.to_string()),
+                Some((
+                    launch.checkout_root.as_deref().unwrap_or(&launch.checkout),
+                    None,
+                )),
+            ),
+        }
+    }
+
+    pub(super) fn legacy_draft_membership(&self, cx: &App) -> Vec<(String, PathBuf)> {
+        self.backlog
+            .entries
+            .iter()
+            .filter(|(_, draft)| draft.launch.project_id.is_none())
+            .filter_map(|(id, draft)| {
+                let project = self.draft_project(*id, &draft.launch, cx)?;
+                Some((id.to_string(), project.id.clone()))
+            })
+            .collect()
+    }
+
+    pub(super) fn project_draft_ids(&self, project: &Path, cx: &App) -> Vec<Uuid> {
+        self.backlog
+            .entries
+            .iter()
+            .filter(|(id, draft)| {
+                self.draft_project(*id, &draft.launch, cx)
+                    .is_some_and(|owner| owner.id == project)
+            })
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
     fn backlog_viewport(&self, width: Pixels, cx: &Context<Self>) -> Div {
-        let count = self.backlog.entries.len();
+        let entries = self.backlog.entries.iter().filter(|(id, draft)| {
+            !self
+                .draft_project(*id, &draft.launch, cx)
+                .is_some_and(|project| project.archived)
+        });
+        let count = entries.clone().count();
         div()
             .relative()
             .size_full()
@@ -584,16 +643,11 @@ impl Desktop {
                                     .border_color(cx.theme().border)
                                     .bg(cx.theme().muted.opacity(0.25))
                                     .when(count == 0, |list| list.child(self.empty_backlog(cx)))
-                                    .children(self.backlog.entries.iter().enumerate().map(
-                                        |(index, (id, draft))| {
-                                            self.backlog_row(*id, draft, cx).when(
-                                                index > 0,
-                                                |row| {
-                                                    row.border_t_1().border_color(cx.theme().border)
-                                                },
-                                            )
-                                        },
-                                    )),
+                                    .children(entries.enumerate().map(|(index, (id, draft))| {
+                                        self.backlog_row(*id, draft, cx).when(index > 0, |row| {
+                                            row.border_t_1().border_color(cx.theme().border)
+                                        })
+                                    })),
                             ),
                     ),
             )
