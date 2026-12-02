@@ -285,11 +285,11 @@ impl DocumentTab {
                         div()
                             .id("trace-content")
                             .size_full()
-                            .overflow_scroll()
+                            .overflow_y_scroll()
                             .track_scroll(&self.scroll)
                             .child(details),
                     )
-                    .scrollbar(&self.scroll, ScrollbarAxis::Both),
+                    .vertical_scrollbar(&self.scroll),
             )
     }
 }
@@ -436,7 +436,6 @@ fn trace_section(
         None => div()
             .px_3()
             .py_2()
-            .whitespace_nowrap()
             .font_family(theme.mono_font_family.clone())
             .text_sm()
             .line_height(px(20.))
@@ -465,6 +464,7 @@ fn trace_section(
             format!("Trace {label}/{}", &text[..text.floor_char_boundary(1024)]),
             div()
                 .rounded_md()
+                .overflow_hidden()
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.sidebar)
