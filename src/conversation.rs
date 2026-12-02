@@ -172,6 +172,9 @@ pub struct Desktop {
     selection_file: PathBuf,
     scratch_root: PathBuf,
     threads: Vec<ConversationSummary>,
+    sidebar_checkouts: HashMap<ThreadId, Option<sidebar::ConversationCheckout>>,
+    sidebar_saved_checkouts: Vec<PathBuf>,
+    sidebar_checkout_lookup: Option<Task<()>>,
     stash: stash::Stash,
     agent_activity: agent_activity::AgentActivity,
     expanded_sections: HashMap<sidebar::Section, bool>,
@@ -260,6 +263,7 @@ impl Desktop {
             let prefs = settings.read(cx).preferences();
             agent_instructions.set_prompt_suggestions(prefs.shows_prompt_suggestions());
             view.agent_activity.update_preferences(prefs, &view.threads);
+            view.load_sidebar_checkouts(cx);
             if view.current.is_none() {
                 view.preload_models(cx);
             }
@@ -329,6 +333,9 @@ impl Desktop {
             scratch_root: paths.scratch_dir(),
             selection_file: state.join("selected-thread"),
             threads: Vec::new(),
+            sidebar_checkouts: HashMap::new(),
+            sidebar_saved_checkouts: Vec::new(),
+            sidebar_checkout_lookup: None,
             stash,
             agent_activity: agent_activity::AgentActivity::default(),
             expanded_sections: HashMap::new(),
@@ -429,6 +436,7 @@ impl Desktop {
         })
         .detach();
         let restored = view.restore(window, cx);
+        view.load_sidebar_checkouts(cx);
         view.watch_merged_prs(cx);
         view.agent_activity
             .update_preferences(view.settings.read(cx).preferences(), &view.threads);
@@ -454,6 +462,7 @@ impl Desktop {
                                     }
                                 }
                                 view.threads = list.threads;
+                                view.load_sidebar_checkouts(cx);
                                 cx.notify();
                             }
                             Err(error) => view.report(Err(error), cx),

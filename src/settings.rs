@@ -17,7 +17,7 @@ pub(crate) use setup::default_executable;
 
 use crate::conversation::ProviderCatalog;
 use crate::paths::StoragePaths;
-use crate::ui::{choice, heading, hint, keyboard_scroll_area, label, section_title};
+use crate::ui::{choice, heading, hint, keyboard_scroll_area, label, pick_paths, section_title};
 use advanced::{RuntimeFields, RuntimePreferences};
 use anyhow::{Context as _, Result, ensure};
 pub(crate) use general::{FollowUp, SendShortcut};
@@ -272,6 +272,7 @@ pub struct Settings {
     action_project: PathBuf,
     action_editor: Option<project_actions::ActionEditor>,
     adding_project: bool,
+    choosing_project_icon: bool,
     #[cfg(unix)]
     machines: machines::Fields,
     model_catalog: Option<Entity<ProviderCatalog>>,
@@ -328,6 +329,7 @@ impl Settings {
             action_project: PathBuf::new(),
             action_editor: None,
             adding_project: false,
+            choosing_project_icon: false,
             #[cfg(unix)]
             machines: machines::Fields::new(_executor, window, cx),
             model_catalog: None,

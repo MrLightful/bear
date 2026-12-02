@@ -1339,17 +1339,16 @@ impl RenderOnce for DraftPill {
 }
 
 fn select_files(cx: &mut Context<Desktop>) -> Task<anyhow::Result<Vec<PathBuf>>> {
-    #[cfg(all(feature = "qualification", target_os = "macos"))]
-    if let Some(paths) = crate::qualification::take_file_selection(cx) {
-        return Task::ready(Ok(paths));
-    }
-    let choice = cx.prompt_for_paths(PathPromptOptions {
-        files: true,
-        directories: false,
-        multiple: true,
-        prompt: Some("Attach files".into()),
-    });
-    cx.spawn(async move |_, _| Ok(choice.await??.unwrap_or_default()))
+    let choice = crate::ui::pick_paths(
+        PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Attach files".into()),
+        },
+        cx,
+    );
+    cx.spawn(async move |_, _| choice.await)
 }
 
 fn select_save_path(

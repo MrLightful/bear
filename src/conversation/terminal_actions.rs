@@ -69,9 +69,8 @@ impl Desktop {
     ) -> Option<impl IntoElement> {
         let workspace = &self.workspaces[thread];
         let settings = self.settings.read(cx);
-        let project = settings
-            .checkout_project(&workspace.root)
-            .or_else(|| settings.checkout_project(workspace.main_worktree.as_deref()?));
+        let project =
+            settings.workspace_project(&workspace.root, workspace.main_worktree.as_deref());
         let root = project
             .map(|project| &project.root)
             .or(workspace.main_worktree.as_ref())?;

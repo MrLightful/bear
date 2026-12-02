@@ -1,10 +1,75 @@
 use super::*;
 use crate::git;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use std::io::{Cursor, Read as _};
+
+const MAX_ICON_FILE_BYTES: u64 = 16 * 1024 * 1024;
+const ICON_EDGE: u32 = 64;
+
+#[derive(Clone)]
+pub(crate) struct ProjectIcon(Arc<Image>);
+
+impl ProjectIcon {
+    fn load(path: &Path) -> Result<Self> {
+        ensure!(path.metadata()?.is_file(), "Choose an image file.");
+        let mut file = fs::File::open(path)?;
+        let mut bytes = Vec::new();
+        (&mut file)
+            .take(MAX_ICON_FILE_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        ensure!(
+            bytes.len() as u64 <= MAX_ICON_FILE_BYTES,
+            "Choose an image under 16 MB."
+        );
+        let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(8192);
+        limits.max_image_height = Some(8192);
+        limits.max_alloc = Some(64 * 1024 * 1024);
+        reader.limits(limits);
+        let thumbnail = reader
+            .decode()
+            .context(
+                "Choose a PNG, JPEG, WebP, GIF, BMP, or TIFF image up to 8192 pixels per side.",
+            )?
+            .thumbnail(ICON_EDGE, ICON_EDGE)
+            .into_rgba8();
+        let mut png = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(thumbnail).write_to(&mut png, image::ImageFormat::Png)?;
+        Ok(Self(Arc::new(Image::from_bytes(
+            ImageFormat::Png,
+            png.into_inner(),
+        ))))
+    }
+
+    pub(crate) fn render(&self, size: Pixels) -> Img {
+        img(self.0.clone())
+            .size(size)
+            .flex_none()
+            .object_fit(ObjectFit::Contain)
+    }
+}
+
+impl Serialize for ProjectIcon {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&STANDARD.encode(&self.0.bytes))
+    }
+}
+
+impl<'de> Deserialize<'de> for ProjectIcon {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let encoded = String::deserialize(deserializer)?;
+        let bytes = STANDARD.decode(encoded).map_err(serde::de::Error::custom)?;
+        Ok(Self(Arc::new(Image::from_bytes(ImageFormat::Png, bytes))))
+    }
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct SavedProject {
     pub name: String,
     pub root: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<ProjectIcon>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub repositories: Vec<PathBuf>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -27,6 +92,7 @@ impl SavedProject {
         Self {
             name,
             root,
+            icon: None,
             repositories: Vec::new(),
             actions: Vec::new(),
         }
@@ -42,12 +108,8 @@ pub(crate) fn pick_checkouts(
     cx: &mut App,
 ) -> impl Future<Output = Result<Vec<PathBuf>>> + use<> {
     let executor = cx.background_executor().clone();
-    #[cfg(all(feature = "qualification", target_os = "macos"))]
-    let scripted = crate::qualification::take_file_selection(cx);
-    #[cfg(not(all(feature = "qualification", target_os = "macos")))]
-    let scripted: Option<Vec<PathBuf>> = None;
-    let choice = scripted.is_none().then(|| {
-        cx.prompt_for_paths(PathPromptOptions {
+    let choice = pick_paths(
+        PathPromptOptions {
             files: false,
             directories: true,
             multiple,
@@ -59,14 +121,11 @@ pub(crate) fn pick_checkouts(
                 }
                 .into(),
             ),
-        })
-    });
+        },
+        cx,
+    );
     async move {
-        let paths = match choice {
-            Some(choice) => choice.await??,
-            None => scripted,
-        }
-        .unwrap_or_default();
+        let paths = choice.await?;
         executor
             .spawn(async move {
                 let mut roots = Vec::new();
@@ -105,6 +164,15 @@ impl Settings {
     pub(crate) fn checkout_project(&self, checkout: &Path) -> Option<&SavedProject> {
         self.saved_checkout_project(checkout)
             .or_else(|| self.saved_checkout_project(self.prefs.worktree_projects.get(checkout)?))
+    }
+
+    pub(crate) fn workspace_project(
+        &self,
+        checkout: &Path,
+        main_worktree: Option<&Path>,
+    ) -> Option<&SavedProject> {
+        self.checkout_project(checkout)
+            .or_else(|| self.checkout_project(main_worktree?))
     }
 
     pub(crate) fn save_worktree_project(
@@ -227,6 +295,65 @@ impl Settings {
         cx.notify();
     }
 
+    fn set_project_icon(
+        &mut self,
+        root: &Path,
+        icon: Option<ProjectIcon>,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let mut prefs = self.prefs.clone();
+        let project = prefs
+            .projects
+            .iter_mut()
+            .find(|project| project.root == root)
+            .context("This project was removed. Add it again to set an icon.")?;
+        project.icon = icon;
+        self.persist_projects(prefs, cx)
+    }
+
+    fn choose_project_icon(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        if self.choosing_project_icon {
+            return;
+        }
+        self.choosing_project_icon = true;
+        self.error = None;
+        let choice = pick_paths(
+            PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some("Choose project icon".into()),
+            },
+            cx,
+        );
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |view, cx| {
+            let result: Result<Option<ProjectIcon>> = async {
+                let Some(path) = choice.await?.into_iter().next() else {
+                    return Ok(None);
+                };
+                executor
+                    .spawn(async move { ProjectIcon::load(&path) })
+                    .await
+                    .map(Some)
+            }
+            .await;
+            let _ = view.update(cx, |view, cx| {
+                view.choosing_project_icon = false;
+                view.error = result
+                    .and_then(|icon| match icon {
+                        Some(icon) => view.set_project_icon(&root, Some(icon), cx),
+                        None => Ok(()),
+                    })
+                    .err()
+                    .map(|error| format!("Could not set project icon. {error:#}"));
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn rename_project(&mut self, cx: &mut Context<Self>) {
         let Some((root, input)) = &self.project_editor else {
             return;
@@ -340,7 +467,43 @@ impl Settings {
                 h_flex()
                     .gap_2()
                     .flex_wrap()
+                    .children(project.icon.iter().map(|icon| icon.render(px(20.))))
                     .child(label(name.clone()).flex_1().min_w_0().truncate())
+                    .child(control!(
+                        format!("Upload icon/{name}"),
+                        Button::new("upload-project-icon")
+                            .small()
+                            .ghost()
+                            .label(if project.icon.is_some() {
+                                "Change icon"
+                            } else {
+                                "Upload icon"
+                            })
+                            .disabled(self.choosing_project_icon)
+                            .on_click(cx.listener({
+                                let root = root.clone();
+                                move |view, _, _, cx| view.choose_project_icon(root.clone(), cx)
+                            }))
+                    ))
+                    .when(project.icon.is_some(), |row| {
+                        row.child(control!(
+                            format!("Remove icon/{name}"),
+                            Button::new("remove-project-icon")
+                                .small()
+                                .ghost()
+                                .label("Remove icon")
+                                .disabled(self.choosing_project_icon)
+                                .on_click(cx.listener({
+                                    let root = root.clone();
+                                    move |view, _, _, cx| {
+                                        if let Err(error) = view.set_project_icon(&root, None, cx) {
+                                            view.error = Some(format!("{error:#}"));
+                                            cx.notify();
+                                        }
+                                    }
+                                }))
+                        ))
+                    })
                     .child(control!(
                         format!("Project actions/{name}"),
                         Button::new("project-actions")
