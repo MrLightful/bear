@@ -101,10 +101,10 @@ fn main() -> Result<()> {
     };
     let mut options = paths.runtime_options()?;
     options.agent_tools = true;
-    let prompt_suggestions = std::env::var("HUGGLER_PROMPT_SUGGESTIONS").as_deref() != Ok("0");
-    options.output.text = Arc::new(agent_instructions::AgentInstructions::new(
-        prompt_suggestions,
+    let agent_instructions = Arc::new(agent_instructions::AgentInstructions::new(
+        prefs.shows_prompt_suggestions(),
     ));
+    options.output.text = agent_instructions.clone();
     options.codex.workspace_write = true;
     let state = paths.state_dir();
     options.codex.executable = std::env::var_os("HUGGLER_CODEX")
@@ -266,7 +266,16 @@ fn main() -> Result<()> {
                 |window, cx| {
                     window.set_window_title("Bear");
                     let view = cx.new(|cx| {
-                        Desktop::new(runtime, handle, paths, prefs, load_error, window, cx)
+                        Desktop::new(
+                            runtime,
+                            handle,
+                            paths,
+                            prefs,
+                            load_error,
+                            agent_instructions,
+                            window,
+                            cx,
+                        )
                     });
                     let desktop = view.downgrade();
                     window.on_window_should_close(cx, move |window, cx| {

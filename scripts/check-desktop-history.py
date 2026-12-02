@@ -317,6 +317,10 @@ def main():
         assert saved_binary.read_bytes() == b"\x00\xff"
 
         suggestion_state = checkout / "suggestion-state"
+        toggle_suggestions = [
+            {"key": "cmd-,"}, {"click": "General"}, {"click": "Suggest follow-up actions"},
+            {"click": "Back to Settings"}, {"click": "Back to workspace"},
+        ]
         run_window(executable, suggestion_state, [
             *launch_thread(checkout, "Follow-up"), *send_message("First question"),
             {"see": "writing/reply First question"}, {"absent": "Explain result"},
@@ -325,6 +329,8 @@ def main():
             {"same_line": ["Review changes", "Explain result"]}, {"right_of": ["Review changes", "Explain result"]},
             {"same_line": ["Run tests", "Review changes"]}, {"right_of": ["Run tests", "Review changes"]},
             {"above": ["Explain result", "Message"]},
+            *toggle_suggestions, {"see": "Codex/reply First question"}, {"absent": "Explain result"},
+            *toggle_suggestions, {"see": "Explain result"},
             {"click": "Explain result"}, {"see": "You/Explain the result and point out how to verify it."},
             {"see": "Explain result"}, {"click": "Message"}, {"type": "My own question"},
             {"click": "Explain result"}, {"key": "tab"},
@@ -332,6 +338,12 @@ def main():
             {"absent": "Changes tab"}, {"key": "cmd-right"},
             {"type": " about the tests"}, {"click": "Send"}, {"see": "You/My own question about the tests"},
             *send_message("No follow-ups"), {"see": "Codex/reply No follow-ups"}, {"absent": "Explain result"},
+            *toggle_suggestions,
+            *send_message("Suggestions disabled"), {"see": "Codex/reply Suggestions disabled"},
+        ], env)
+        assert json.loads((suggestion_state / "preferences.json").read_text())["promptSuggestions"] is False
+        run_window(executable, suggestion_state, [
+            *send_message("Still disabled"), {"see": "Codex/reply Still disabled"},
         ], env)
         with sqlite3.connect(suggestion_state / "huggler.sqlite3") as db:
             answer, = db.execute(
@@ -341,6 +353,11 @@ def main():
             assert "Run the tests &amp; summarize failures." in answer
         frames = [json.loads(line) for line in (checkout / "frames.ndjson").read_text().splitlines()]
         assert all(frame.get("method") != "thread/sample" for frame in frames)
+        resumes = [frame["params"]["developerInstructions"] for frame in frames
+                   if frame.get("method") == "thread/resume"]
+        assert len(resumes) >= 2
+        assert all("You are working in Bear" in text and "<follow_ups>" not in text
+                   for text in resumes[-2:])
         fixture = str(ROOT / "tests/fixtures/context-provider.py")
         claude_env = dict(env, HUGGLER_CLAUDE_ACP=fixture, CLAUDE_CODE_EXECUTABLE=fixture)
         run_window(executable, checkout / "claude-suggestion-state", [

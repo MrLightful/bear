@@ -370,7 +370,11 @@ impl Desktop {
             .latest_run
             .as_ref()
             .filter(|run| {
-                self.before.is_none()
+                self.settings
+                    .read(cx)
+                    .preferences()
+                    .shows_prompt_suggestions()
+                    && self.before.is_none()
                     && thread.foreground_run.is_none()
                     && run.status == RunStatus::Completed
                     && !hidden_run(&run.id)

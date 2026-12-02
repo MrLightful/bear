@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 const BEAR_INSTRUCTIONS: &str = "You are working in Bear, a desktop app for running coding agents.
 
 Keep the conversation’s checkout on its current branch unless the task calls for switching or renaming it. Use git show or git diff to inspect other branches.
@@ -20,21 +22,30 @@ Append the block at the very end on its own line, without a code fence or any te
 </follow_ups>"#;
 
 #[derive(Debug)]
-pub(crate) struct AgentInstructions(String);
+pub(crate) struct AgentInstructions {
+    with_suggestions: String,
+    prompt_suggestions: AtomicBool,
+}
 
 impl AgentInstructions {
     pub(crate) fn new(prompt_suggestions: bool) -> Self {
-        let mut instructions = BEAR_INSTRUCTIONS.to_owned();
-        if prompt_suggestions {
-            instructions.push_str("\n\n");
-            instructions.push_str(FOLLOW_UP_INSTRUCTIONS);
+        Self {
+            with_suggestions: format!("{BEAR_INSTRUCTIONS}\n\n{FOLLOW_UP_INSTRUCTIONS}"),
+            prompt_suggestions: AtomicBool::new(prompt_suggestions),
         }
-        Self(instructions)
+    }
+
+    pub(crate) fn set_prompt_suggestions(&self, enabled: bool) {
+        self.prompt_suggestions.store(enabled, Ordering::Relaxed);
     }
 }
 
 impl huggler::AgentText for AgentInstructions {
     fn developer_instructions(&self) -> Option<&str> {
-        Some(&self.0)
+        Some(if self.prompt_suggestions.load(Ordering::Relaxed) {
+            &self.with_suggestions
+        } else {
+            BEAR_INSTRUCTIONS
+        })
     }
 }

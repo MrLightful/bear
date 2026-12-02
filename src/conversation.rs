@@ -224,12 +224,14 @@ struct CommandLog {
 }
 
 impl Desktop {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         runtime: Arc<Huggler>,
         executor: tokio::runtime::Handle,
         paths: StoragePaths,
         prefs: Preferences,
         load_error: Option<String>,
+        agent_instructions: Arc<crate::agent_instructions::AgentInstructions>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -254,9 +256,10 @@ impl Desktop {
             std::future::ready(())
         })
         .detach();
-        cx.observe(&settings, |view, settings, cx| {
-            view.agent_activity
-                .update_preferences(settings.read(cx).preferences(), &view.threads);
+        cx.observe(&settings, move |view, settings, cx| {
+            let prefs = settings.read(cx).preferences();
+            agent_instructions.set_prompt_suggestions(prefs.shows_prompt_suggestions());
+            view.agent_activity.update_preferences(prefs, &view.threads);
             if view.current.is_none() {
                 view.preload_models(cx);
             }
