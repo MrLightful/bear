@@ -31,11 +31,16 @@ def check_general(executable, state, env):
         {"key": "cmd-a"}, {"type": "Edited follow-up"}, {"click": "Save queued message"},
         {"click": "Message"}, {"type": "Send this first"}, {"click": "Queue message"},
         {"above": ["Queued/Edited follow-up", "Queued/Send this first"]},
-        {"drag_y": ["Drag queued/Send this first", -36]},
+        {"drag_y": ["Drag queued/Send this first", -44]},
         {"above": ["Queued/Send this first", "Queued/Edited follow-up"]},
         {"click": "Message"}, {"type": "Delete this follow-up"}, {"click": "Queue message"},
         {"click": "Delete queued/Delete this follow-up"}, {"absent": "Queued/Delete this follow-up"},
         {"absent": "You/Delete this follow-up"},
+        {"click": "Message"}, {"type": "Steer from queue"}, {"click": "Queue message"},
+        {"above": ["Queued/Edited follow-up", "Queued/Steer from queue"]},
+        {"hover": "Queued/Steer from queue"}, {"click": "Steer queued/Steer from queue"},
+        {"see": "You/Steer from queue"}, {"absent": "Queued/Steer from queue"},
+        {"above": ["Queued/Send this first", "Queued/Edited follow-up"]},
         {"click": "Edit queued/Edited follow-up"}, {"click": "Queued message text"},
         {"key": "cmd-a"}, {"type": "Recover this unsaved draft"},
         {"click": "Queued"}, {"absent": "Queued message text"}, {"click": "Queued"},
@@ -61,14 +66,16 @@ def check_general(executable, state, env):
         messages = db.execute("SELECT text, run_id FROM message WHERE role='user' ORDER BY rowid").fetchall()
         assert [text for text, _ in messages] == [
             "Shortcut check\nSecond line", question_prompt, "Edited follow-up", "Send this first",
-            "Delete this follow-up", question_prompt,
-            "Steered follow-up", "Steered by shortcut",
+            "Delete this follow-up", "Steer from queue", "Steer from queue",
+            question_prompt, "Steered follow-up", "Steered by shortcut",
         ]
         assert messages[1][1] != messages[2][1]
-        assert messages[5][1] == messages[6][1] == messages[7][1]
-        assert db.execute("SELECT status, started_at_ms FROM run WHERE id=?", (messages[4][1],)).fetchone() == (
-            "interrupted", None,
-        )
+        assert messages[6][1] == messages[1][1]
+        assert messages[7][1] == messages[8][1] == messages[9][1]
+        for index in (4, 5):
+            assert db.execute(
+                "SELECT status, started_at_ms FROM run WHERE id=?", (messages[index][1],),
+            ).fetchone() == ("interrupted", None)
     run_window(executable, state, [
         {"absent": notification},
         {"click": "Message"}, {"type": "After relaunch"}, {"key": "enter"}, {"type": "Second line"},
