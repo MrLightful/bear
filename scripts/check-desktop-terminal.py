@@ -61,11 +61,10 @@ def check(binary, root):
         *command('echo "$HUGGLER_TEST_SHELL" > after-inactive-close.txt'),
         {"file_text": [str(first / "after-inactive-close.txt"), "first\n"]},
         {"click": "All files tab"}, {"see": "All files tab"}, {"see": "Terminal grid"},
-        {"click": "Background tab"}, {"see": "Watch Terminal 1"},
-        {"absent": "Terminal grid"}, {"click": "Watch Terminal 1"},
-        {"see": "Terminal grid"}, {"key": "cmd-j"}, {"absent": "Terminal grid"},
-        {"key": "cmd-j"}, {"see": "Stop watching Terminal 1"}, {"see": "Terminal grid"},
-        {"click": "Stop watching Terminal 1"}, {"absent": "Terminal grid"},
+        {"click": "Background tab"}, {"see": "No active processes"},
+        {"absent": "Watch Terminal 1"}, {"absent": "Terminal grid"},
+        {"key": "cmd-j"}, {"absent": "No active processes"},
+        {"key": "cmd-j"}, {"see": "No active processes"},
         {"click": "Terminal tab"},
         {"click": "Terminal grid"}, {"key": "cmd-j"}, {"absent": "Terminal grid"},
         {"key": "cmd-j"}, {"see": "Terminal grid"},
@@ -85,11 +84,11 @@ def check(binary, root):
         {"click": "Hide bottom panel"}, {"click": "Terminal tab"},
         {"see": "No terminals open"},
         {"click": "New terminal"}, {"see": "Terminal tab/Terminal 2"},
-        {"click": "Background tab"}, {"click": "Watch Terminal 2"}, {"click": "Terminal grid"},
+        {"above": ["Close Terminal 2", "New terminal"]},
         *command('echo $$ > restarted.pid; exit 7'),
-        {"see": "Shell exited with code 7"}, {"see": "Stop watching Terminal 2"},
+        {"see": "Shell exited with code 7"}, {"see": "Terminal tab/Terminal 2"},
         {"click": "Restart terminal"},
-        {"see": "Stop watching Terminal 2"}, {"absent": "Restart terminal"},
+        {"see": "Terminal tab/Terminal 2"}, {"absent": "Restart terminal"},
         *command('echo $$ > after-restart.pid; echo ready > after-restart.txt'),
         {"file_text": [str(second / "after-restart.txt"), "ready\n"]},
         {"click": "thread/First shell"}, {"see": "Terminal grid"},
@@ -115,8 +114,9 @@ def check(binary, root):
     assert int(resized[1]) == int(initial[1]) > 0
     closed = int((second / "shell.pid").read_text())
     restarted = int((second / "restarted.pid").read_text())
-    assert closed != restarted
-    for pid in (closed, restarted, int((second / "after-restart.pid").read_text()),
+    after_restart = int((second / "after-restart.pid").read_text())
+    assert restarted != after_restart
+    for pid in (closed, restarted, after_restart,
                 *(int((first / name).read_text()) for name in ("shell.pid", "second-tab.pid", "third-tab.pid"))):
         try:
             os.kill(pid, 0)
@@ -158,11 +158,10 @@ def check_project_actions(binary, root):
     run_window(binary, state, [
         *launch_thread(checkout, "Action project", current=True),
         {"resize": [1120, 740]}, {"click": "Terminal tab"},
-        {"same_line": ["New terminal", "Terminal project actions"]},
+        {"absent": "Terminal project actions"},
         {"right_of": ["Terminal tab/Terminal 1", "Terminal grid"]},
-        {"right_of": ["New terminal", "Terminal project actions"]},
-        {"above": ["New terminal", "Close Terminal 1"]},
-        {"click": "Terminal project actions"}, {"click": "Configure project actions"},
+        {"above": ["Close Terminal 1", "New terminal"]},
+        {"click": "Overview tab"}, {"click": "Configure project actions"},
         *add_action("Run", original),
         *add_action("Check", multiline),
         {"click": "Back to workspace"},
@@ -170,9 +169,9 @@ def check_project_actions(binary, root):
         {"file_text": [str(checkout / "unconfirmed.txt"), "unexpected\n"]},
         {"absent": "Prefilled terminal command"},
         {"see": "Terminal tab/Run · 2"},
-        {"click": "Terminal project actions"}, {"click": "Terminal action/Check"},
+        {"click": "Run Check"},
         {"file_text": [str(checkout / "action.txt"), "first\nsecond\n"]},
-        {"click": "Terminal project actions"}, {"click": "Configure project actions"},
+        {"click": "Configure project actions"},
         {"click": "Make default/Check"},
         {"click": "Edit action/Run"}, {"click": "Action name"}, {"key": "cmd-a"},
         {"type": "Run project"}, {"click": "Save action"}, {"click": "Back to workspace"},
@@ -183,13 +182,13 @@ def check_project_actions(binary, root):
 
     run_window(binary, state, [
         *launch_thread(checkout, "Action worktree", branch="action-worktree"),
-        {"click": "Terminal tab"}, {"click": "Run Check"},
+        {"click": "Terminal tab"}, {"click": "Overview tab"}, {"click": "Run Check"},
         {"absent": "Prefilled terminal command"},
         {"see": "Shell exited"},
-        {"click": "Terminal project actions"}, {"see": "Terminal action/Run project"},
+        {"see": "Run Run project"},
         {"click": "Configure project actions"}, {"click": "Remove action/Run project"},
-        {"click": "Back to workspace"}, {"click": "Terminal project actions"},
-        {"see": "Terminal action/Check"}, {"absent": "Terminal action/Run project"},
+        {"click": "Back to workspace"},
+        {"see": "Run Check"}, {"absent": "Run Run project"},
     ], env)
     output, = (state / "worktrees").glob("*/action.txt")
     assert output.read_text() == "first\nsecond\n"
@@ -205,10 +204,10 @@ def check_project_actions(binary, root):
         *add_action("Alternate", "echo alternate > alternate.txt"),
         {"click": "Back to Projects"}, {"click": "Back to Settings"}, {"click": "Back to workspace"},
         *launch_thread(alternate_alias, "Alternate action worktree", branch="alternate-action-worktree"),
-        {"click": "Terminal tab"}, {"see": "Run Alternate"}, {"absent": "Run Check"},
+        {"click": "Overview tab"}, {"see": "Run Alternate"}, {"absent": "Run Check"},
     ], env)
     run_window(binary, state, [
-        {"click": "Terminal tab"}, {"click": "Run Alternate"},
+        {"click": "Overview tab"}, {"click": "Run Alternate"},
         {"absent": "Prefilled terminal command"}, {"see": "Shell exited"},
     ], env)
     alternate_output, = (state / "worktrees").glob("*/alternate.txt")

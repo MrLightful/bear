@@ -1,7 +1,8 @@
-use super::*;
+use super::{sidebar::PanelTransition, *};
 use huggler::RunStatus;
 
 const HEADER_HEIGHT: f32 = 36.;
+const COLLAPSED_HEIGHT: f32 = HEADER_HEIGHT + 1.;
 const RESIZE_HANDLE: f32 = 5.;
 const DEFAULT_HEIGHT: f32 = 252.;
 const MIN_HEIGHT: f32 = 132.;
@@ -36,6 +37,7 @@ pub(super) struct BottomPanel {
     active: Option<PanelTab>,
     last_tab: PanelTab,
     preferred_height: f32,
+    transition: PanelTransition,
     focus: FocusHandle,
     header_focus: FocusHandle,
 }
@@ -46,12 +48,16 @@ impl BottomPanel {
             active: None,
             last_tab: TABS[0],
             preferred_height: DEFAULT_HEIGHT,
+            transition: PanelTransition::default(),
             focus: cx.focus_handle(),
             header_focus: cx.focus_handle(),
         }
     }
 
     pub(super) fn show(&mut self, tab: PanelTab) {
+        if self.active.is_none() {
+            self.transition.retarget(false);
+        }
         self.active = Some(tab);
         self.last_tab = tab;
     }
@@ -64,13 +70,17 @@ impl BottomPanel {
         self.focus.contains_focused(window, cx) && !self.header_focus.contains_focused(window, cx)
     }
 
-    pub(super) fn height(&self, window: &Window) -> f32 {
-        if self.active.is_some() {
-            self.preferred_height
-                .clamp(MIN_HEIGHT, Self::max_height(window))
-        } else {
-            HEADER_HEIGHT + 1.
-        }
+    pub(super) fn fraction(&mut self, window: &mut Window) -> f32 {
+        self.transition.fraction(self.active.is_some(), window)
+    }
+
+    pub(super) fn height(&self, fraction: f32, window: &Window) -> f32 {
+        COLLAPSED_HEIGHT + (self.expanded_height(window) - COLLAPSED_HEIGHT) * fraction
+    }
+
+    fn expanded_height(&self, window: &Window) -> f32 {
+        self.preferred_height
+            .clamp(MIN_HEIGHT, Self::max_height(window))
     }
 
     fn max_height(window: &Window) -> f32 {
@@ -120,12 +130,6 @@ impl Desktop {
         {
             processes.push(hint("Delegated agent work active", cx).into_any_element());
         }
-        #[cfg(target_os = "macos")]
-        processes.extend(
-            self.workspaces[&thread.id]
-                .terminal
-                .background_rows(&thread.id, cx),
-        );
         processes
     }
 
@@ -141,7 +145,9 @@ impl Desktop {
             .get_mut(&thread.id)
             .expect("selected workspace")
             .bottom_panel;
-        if panel.active.take().is_some() {
+        if panel.active.is_some() {
+            panel.transition.retarget(true);
+            panel.active = None;
             if panel.content_has_focus(window, cx) {
                 self.focus_workspace(window, cx);
             }
@@ -199,11 +205,14 @@ impl Desktop {
         &self,
         thread: &ConversationDetail,
         width: Pixels,
+        fraction: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let panel = &self.workspaces[&thread.id].bottom_panel;
-        let height = panel.height(window);
+        // Keep the terminal grid at its expanded size throughout the reveal.
+        let expanded = panel.active.is_some() || fraction > 0.;
+        let height = panel.expanded_height(window);
         let resize_thread = thread.id.clone();
         let header = h_flex()
             .track_focus(&panel.header_focus)
@@ -254,14 +263,14 @@ impl Desktop {
                         view.toggle_bottom_panel(window, cx);
                     }))
             ));
-        v_flex()
+        let contents = v_flex()
             .track_focus(&panel.focus)
             .w_full()
-            .h(px(height))
+            .h(px(if expanded { height } else { COLLAPSED_HEIGHT }))
             .flex_shrink_0()
             .overflow_hidden()
             .bg(cx.theme().sidebar)
-            .child(if panel.active.is_some() {
+            .child(if expanded {
                 control!(
                     "Resize bottom panel",
                     crate::ui::resize_handle("resize-bottom-panel", window, cx)
@@ -302,7 +311,8 @@ impl Desktop {
                 div().h_px().w_full().bg(cx.theme().sidebar_border)
             })
             .child(header)
-            .when_some(panel.active, |panel, tab| {
+            .when(expanded, |contents| {
+                let tab = panel.last_tab;
                 let body = match tab {
                     #[cfg(target_os = "macos")]
                     PanelTab::Terminal => {
@@ -313,7 +323,7 @@ impl Desktop {
                         .into_any_element(),
                     PanelTab::Background => {
                         let processes = self.background_processes(thread, cx);
-                        let list = v_flex()
+                        v_flex()
                             .id("background-processes")
                             .h_full()
                             .overflow_y_scroll()
@@ -326,41 +336,11 @@ impl Desktop {
                                     hint("No active processes", cx)
                                 ))
                             })
-                            .children(processes);
-                        #[cfg(target_os = "macos")]
-                        if let Some(output) = self.workspaces[&thread.id]
-                            .terminal
-                            .watched_contents(&thread.id, cx)
-                        {
-                            h_flex()
-                                .size_full()
-                                .child(list.w(width * 0.36).max_w(px(240.)).flex_none())
-                                .child(
-                                    v_flex()
-                                        .h_full()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .border_l_1()
-                                        .border_color(cx.theme().sidebar_border)
-                                        .child(
-                                            hint("Interactive terminal", cx)
-                                                .text_xs()
-                                                .px_2()
-                                                .py_1()
-                                                .flex_shrink_0(),
-                                        )
-                                        .child(output),
-                                )
-                                .into_any_element()
-                        } else {
-                            list.w_full().into_any_element()
-                        }
-                        #[cfg(not(target_os = "macos"))]
-                        list.w_full().into_any_element()
+                            .children(processes)
+                            .into_any_element()
                     }
                 };
-                panel.child(
+                contents.child(
                     div()
                         .flex_1()
                         .min_h_0()
@@ -370,7 +350,13 @@ impl Desktop {
                         .bg(cx.theme().background)
                         .child(body),
                 )
-            })
+            });
+        v_flex()
+            .w_full()
+            .h(px(panel.height(fraction, window)))
+            .flex_shrink_0()
+            .overflow_hidden()
+            .child(contents)
             .on_drag_move(cx.listener(
                 move |view, event: &DragMoveEvent<ResizeBottomPanel>, window, cx| {
                     if let Some(workspace) = view.workspaces.get_mut(&event.drag(cx).0) {

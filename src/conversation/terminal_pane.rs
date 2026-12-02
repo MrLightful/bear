@@ -5,13 +5,10 @@ use super::{
 };
 use gpui_component::{IconNamed, button::ButtonCustomVariant, scroll::ScrollableElement};
 
-const HEADER_HEIGHT: f32 = 32.;
-
 #[derive(Default)]
 pub(super) struct TerminalPane {
     tabs: Vec<TerminalTab>,
     active: Option<usize>,
-    watched: Option<usize>,
     next_id: usize,
     scroll: ScrollHandle,
 }
@@ -36,7 +33,6 @@ impl TerminalPane {
             }
         }
         self.active = None;
-        self.watched = None;
     }
 
     pub(super) fn has_running_terminal(&self, cx: &App) -> bool {
@@ -45,61 +41,6 @@ impl TerminalPane {
                 .as_ref()
                 .is_ok_and(|terminal| terminal.read(cx).is_running())
         })
-    }
-
-    pub(super) fn background_rows(
-        &self,
-        thread: &ThreadId,
-        cx: &Context<Desktop>,
-    ) -> Vec<AnyElement> {
-        self.tabs
-            .iter()
-            .filter(|tab| {
-                self.watched == Some(tab.id)
-                    || tab
-                        .shell
-                        .as_ref()
-                        .is_ok_and(|terminal| terminal.read(cx).is_running())
-            })
-            .map(|tab| {
-                let thread = thread.clone();
-                let id = tab.id;
-                let name = tab.display_name();
-                let watching = self.watched == Some(id);
-                let action = if watching {
-                    format!("Stop watching {name}")
-                } else {
-                    format!("Watch {name}")
-                };
-                control!(
-                    action.clone(),
-                    Button::new(("background-terminal", id))
-                        .small()
-                        .compact()
-                        .ghost()
-                        .w_full()
-                        .justify_start()
-                        .icon(IconName::SquareTerminal)
-                        .selected(watching)
-                        .tooltip(action)
-                        .child(label(name).min_w_0().truncate())
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            if let Some(workspace) = view.workspaces.get_mut(&thread) {
-                                let pane = &mut workspace.terminal;
-                                pane.watched =
-                                    (!watching && pane.index_of(id).is_some()).then_some(id);
-                                cx.notify();
-                            }
-                        }))
-                )
-                .into_any_element()
-            })
-            .collect()
-    }
-
-    pub(super) fn watched_contents(&self, thread: &ThreadId, cx: &Context<Desktop>) -> Option<Div> {
-        let tab = self.tabs.get(self.index_of(self.watched?)?)?;
-        Some(tab.contents(thread, cx))
     }
 
     pub(super) fn never_launched(&self) -> bool {
@@ -118,6 +59,7 @@ impl TerminalPane {
 
     fn instance_sidebar(&self, thread: &ThreadId, dock_width: f32, cx: &Context<Desktop>) -> Div {
         let width = (dock_width * 0.44).min(148.);
+        let new_thread = thread.clone();
         div()
             .relative()
             .w(px(width))
@@ -136,7 +78,28 @@ impl TerminalPane {
                     .track_scroll(&self.scroll)
                     .children(self.tabs.iter().enumerate().map(|(index, tab)| {
                         tab.selector(thread, self.active == Some(index), width < 112., cx)
-                    })),
+                    }))
+                    .child(control!(
+                        "New terminal",
+                        Button::new("new-terminal")
+                            .ghost()
+                            .small()
+                            .compact()
+                            .w_full()
+                            .flex_shrink_0()
+                            .justify_start()
+                            .icon(IconName::Plus)
+                            .tooltip("New terminal")
+                            .when(width >= 112., |button| button.label("New terminal"))
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.open_terminal(
+                                    &new_thread,
+                                    TerminalLaunch::Shell { focus: true },
+                                    window,
+                                    cx,
+                                );
+                            }))
+                    )),
             )
             .vertical_scrollbar(&self.scroll)
     }
@@ -202,20 +165,12 @@ impl Desktop {
             });
             pane.tabs.len() - 1
         };
-        let restarting_watch = matches!(launch, TerminalLaunch::Restart(id) if pane.watched == Some(id))
-            && workspace
-                .bottom_panel
-                .is_showing(bottom_panel::PanelTab::Background);
-        if restarting_watch {
-            pane.tabs[index].focus(window, cx);
-        } else {
-            workspace
-                .bottom_panel
-                .show(bottom_panel::PanelTab::Terminal);
-            pane.select(index);
-            if !matches!(launch, TerminalLaunch::Shell { focus: false }) {
-                pane.focus_active(window, cx);
-            }
+        workspace
+            .bottom_panel
+            .show(bottom_panel::PanelTab::Terminal);
+        pane.select(index);
+        if !matches!(launch, TerminalLaunch::Shell { focus: false }) {
+            pane.focus_active(window, cx);
         }
         cx.notify();
     }
@@ -235,9 +190,6 @@ impl Desktop {
         let Some(index) = pane.index_of(id) else {
             return;
         };
-        if pane.watched == Some(id) {
-            pane.watched = None;
-        }
         if let Ok(terminal) = pane.tabs.remove(index).shell {
             terminal.update(cx, |terminal, _| terminal.stop());
         }
@@ -264,32 +216,6 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> Div {
         let pane = &self.workspaces[thread].terminal;
-        let new_thread = thread.clone();
-        let header = h_flex()
-            .h(px(HEADER_HEIGHT))
-            .flex_shrink_0()
-            .px_2()
-            .gap_1()
-            .border_b_1()
-            .border_color(cx.theme().sidebar_border)
-            .child(div().flex_1())
-            .children(self.terminal_action_picker(thread, cx))
-            .child(control!(
-                "New terminal",
-                tab_icon_button("new-terminal", IconName::Plus.path(), rems(0.875), cx)
-                    .small()
-                    .size_6()
-                    .p_0()
-                    .tooltip("New terminal")
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.open_terminal(
-                            &new_thread,
-                            TerminalLaunch::Shell { focus: true },
-                            window,
-                            cx,
-                        )
-                    }))
-            ));
         let contents = pane.active_tab().map_or_else(
             || {
                 control!(
@@ -299,16 +225,12 @@ impl Desktop {
             },
             |tab| tab.contents(thread, cx),
         );
-        v_flex().size_full().min_h_0().child(header).child(
-            h_flex()
-                .flex_1()
-                .min_h_0()
-                .overflow_hidden()
-                .child(contents.h_full().flex_1().min_w_0().overflow_hidden())
-                .when(!pane.tabs.is_empty(), |body| {
-                    body.child(pane.instance_sidebar(thread, f32::from(width), cx))
-                }),
-        )
+        h_flex()
+            .size_full()
+            .min_h_0()
+            .overflow_hidden()
+            .child(contents.h_full().flex_1().min_w_0().overflow_hidden())
+            .child(pane.instance_sidebar(thread, f32::from(width), cx))
     }
 }
 
