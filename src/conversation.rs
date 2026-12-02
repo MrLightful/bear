@@ -2920,6 +2920,7 @@ impl Render for Desktop {
                                         let panel = panel.child(self.terminal_pane(
                                             thread,
                                             terminal_max_height,
+                                            right_width,
                                             window,
                                             cx,
                                         ));
