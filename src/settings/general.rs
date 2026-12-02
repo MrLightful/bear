@@ -142,6 +142,24 @@ impl Settings {
                 cx,
             ))
             .child(setting(
+                "Suggest follow-up actions",
+                "Show suggested next steps after an agent replies.",
+                control!(
+                    "Suggest follow-up actions",
+                    toggle(
+                        "prompt-suggestions",
+                        "Suggest follow-up actions",
+                        self.prefs.shows_prompt_suggestions(),
+                    )
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        let mut prefs = view.prefs.clone();
+                        prefs.prompt_suggestions = Some(!prefs.shows_prompt_suggestions());
+                        view.persist(prefs, cx);
+                    }))
+                ),
+                cx,
+            ))
+            .child(setting(
                 "Agent permissions",
                 "Full access skips tool approval prompts for Codex and ACP agents. Restart Bear to apply.",
                 h_flex().gap_1().children(
