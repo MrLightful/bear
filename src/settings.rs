@@ -4,6 +4,8 @@ mod environment;
 mod general;
 #[cfg(unix)]
 mod machines;
+#[cfg(unix)]
+pub(crate) use setup::desktop_executable;
 mod mcp;
 mod model_favorites;
 mod models;
@@ -216,7 +218,10 @@ pub enum SettingsEvent {
     Back,
     ProviderModels(ProviderInstanceId, bool),
     #[cfg(unix)]
-    OpenMachine(crate::machines::SavedMachine),
+    OpenMachine(
+        crate::machines::SavedMachine,
+        Option<std::sync::Arc<huggler::machine::Connection>>,
+    ),
     #[cfg(unix)]
     ForgetMachine(crate::machines::SavedMachine),
 }
@@ -698,7 +703,7 @@ impl Settings {
                     (
                         Page::Machines,
                         IconName::Globe,
-                        "Connect to a Git checkout over SSH",
+                        "Connect to a remote Git checkout over SSH or Railway",
                     ),
                     (
                         Page::Worktrees,

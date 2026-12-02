@@ -214,10 +214,7 @@ impl Desktop {
         self.model_picker = None;
         self.mcp_status = None;
         self.launch_workspace.close_picker();
-        #[cfg(unix)]
-        {
-            self.remote_project = None;
-        }
+        self.close_remote_machine(cx);
         if !self.backlog.open {
             self.backlog.expanded_details.clear();
             self.backlog.scroll.set_offset(Point::default());
