@@ -1,25 +1,35 @@
 # Bear
 
-Bear is a native macOS app for working with coding agents, built with Rust and GPUI. Keep conversations, agent activity, and Git checkouts together as you take a task from a prompt to reviewed changes.
+Bear is an opinionated desktop app for working with coding agents. It doesn't innovate. It brings my favorite features from other tools together in one simple app. **Bare** minimum that I need.
 
-Bear uses [Huggler](https://github.com/MrLightful/huggler) as its orchestration engine.
+Largely inspired by [Conductor](https://www.conductor.build/). Also by [T3 Code](https://t3.codes/), [Claude](https://claude.ai/), and more.
 
-- Start tasks in an existing checkout, a new Git worktree, or a scratch directory.
-- Follow agent progress, answer questions, and queue follow-ups.
-- Review files and diffs, use the built-in terminal, and create GitHub pull requests.
-- Configure providers and models to suit your workflow.
+![Bear desktop app showing an agent conversation, a queued follow-up, and changed files](docs/images/bear-desktop.png)
+
+## Features
+
+- **Provider support.** Use different coding agents from the same app.
+- **Follow-ups.** Pick a suggested next step below the agent's reply to send it as your next message.
+- **Backlog.** Save a task as a draft and send it when you're ready to start.
+- **Skills Explorer.** Browse and search for skills to use with your coding agent.
+- **`/btw` and `/side`.** Ask a quick question in a side chat that can pick up where the main conversation left off.
+- **Tool Call Traces.** Open a tool call to see what the agent sent and what came back.
+
+## Supported providers
+
+[Codex](https://openai.com/codex/), [Claude Code](https://claude.com/product/claude-code), [Cursor](https://cursor.com/), [Grok Build](https://docs.grok.com/build/overview), [fx](https://fx.sh/docs/getting-started/installation), [Kiro](https://kiro.dev/), [OpenCode](https://opencode.ai/), [Antigravity](https://antigravity.google/), [Pi](https://docs.pi.dev/latest/quickstart), [Muse Code](https://dev.meta.ai/docs/muse-code).
 
 ## Getting started
 
-Download a packaged executable for your platform from [GitHub Releases](https://github.com/MrLightful/bear/releases).
+Download Bear from [GitHub Releases](https://github.com/MrLightful/bear/releases).
 
-To run Bear from source, install Git, Xcode, Rust/Cargo 1.94.1 or later, and a signed-in Codex CLI. From the repository root, run the following command.
+### Run from source
+
+On macOS, you'll need Git, Xcode, Rust/Cargo 1.94.1 or later, and a signed-in Codex CLI. Run this from the repository root.
 
 ```sh
 cargo run --locked --manifest-path Cargo.toml --target-dir target/desktop
 ```
-
-In Bear, choose **Create**, select a project or **Start without a project**, and enter your task. Configure additional providers under **Settings → Providers**.
 
 ## Documentation
 
@@ -27,6 +37,7 @@ In Bear, choose **Create**, select a project or **Start without a project**, and
 - [Verification and packaging](docs/verification.md)
 - [Product overview](PRODUCT.md)
 - [Design guidelines](DESIGN.md)
+- [Huggler, the orchestration engine behind Bear](https://github.com/MrLightful/huggler).
 
 ## License
 
