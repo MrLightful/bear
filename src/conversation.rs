@@ -73,6 +73,17 @@ const NARROW_VIEWPORT_WIDTH: Pixels = px(900.);
 
 pub(crate) const COMPOSER_CONTEXT: &str = "HugglerComposer";
 
+fn prefers_reduced_motion() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
 fn history_at_bottom(scroll: &ScrollHandle) -> bool {
     scroll.max_offset().height + scroll.offset().y <= px(2.)
 }
@@ -2381,6 +2392,7 @@ impl Render for Desktop {
         div()
             .flex()
             .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::cancel_queue_drag))
             .when(
                 self.local_workspace_visible()
                     && self.current.as_ref().is_some_and(|thread| {
