@@ -7,24 +7,24 @@ use std::{
     path::PathBuf,
 };
 
-pub(super) struct Stash {
+pub(super) struct ThreadMarkers {
     directory: PathBuf,
     entries: HashSet<String>,
 }
 
-impl Stash {
+impl ThreadMarkers {
     pub(super) fn load(directory: PathBuf) -> (Self, Option<io::Error>) {
-        let mut stash = Self {
+        let mut markers = Self {
             directory,
             entries: HashSet::new(),
         };
         let result = (|| {
-            for entry in fs::read_dir(&stash.directory)? {
+            for entry in fs::read_dir(&markers.directory)? {
                 let entry = entry?;
                 if entry.file_type()?.is_file()
                     && let Ok(key) = entry.file_name().into_string()
                 {
-                    stash.entries.insert(key);
+                    markers.entries.insert(key);
                 }
             }
             Ok::<(), io::Error>(())
@@ -32,17 +32,17 @@ impl Stash {
         let error = result
             .err()
             .filter(|error| error.kind() != ErrorKind::NotFound);
-        (stash, error)
+        (markers, error)
     }
 
     pub(super) fn contains(&self, thread: &ThreadId) -> bool {
         self.entries.contains(&Self::key(thread))
     }
 
-    pub(super) fn set(&mut self, thread: &ThreadId, stashed: bool) -> io::Result<()> {
+    pub(super) fn set(&mut self, thread: &ThreadId, present: bool) -> io::Result<()> {
         let key = Self::key(thread);
         let path = self.directory.join(&key);
-        if stashed {
+        if present {
             fs::create_dir_all(&self.directory)?;
             // One marker per thread keeps updates to different conversations independent.
             fs::OpenOptions::new()

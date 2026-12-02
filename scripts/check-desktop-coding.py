@@ -115,9 +115,9 @@ def check(binary):
             *launch_thread(checkout, "Implementation", current=True),
             {"see": "Ready/Implementation/New conversation"},
             {"resize": [1120, 740]},
-            {"center_x": ["Resize conversations", 288]}, {"center_x": ["Resize changes", 784]},
+            {"center_x": ["Resize conversations", 288]}, {"center_x": ["Resize overview", 784]},
             {"drag_x": ["Resize conversations", 40]}, {"center_x": ["Resize conversations", 328]},
-            {"drag_x": ["Resize changes", 40]}, {"center_x": ["Resize changes", 824]},
+            {"drag_x": ["Resize overview", 40]}, {"center_x": ["Resize overview", 824]},
             {"see": "Changes tab"}, {"absent": "Refresh changes"},
             {"right_of": ["Changes tab", "All files tab"]},
             {"click": "All files tab"}, {"see": "Workspace file/fixture-tree"}, {"absent": "Workspace file/.git"},
@@ -218,7 +218,7 @@ def check(binary):
         run_window(binary, state, [
             {"see": "thread/Implementation"}, {"see": "Codex/Corrected the answer."}, {"resize": [640, 440]},
             {"absent": "Checking PR…"}, {"absent": "Create PR"}, {"absent": "Open in"},
-            {"absent": f"Changed/{name}"}, {"click": "Show changes"}, {"see": f"Changed/{name}"},
+            {"absent": f"Changed/{name}"}, {"click": "Show overview"}, {"click": "Changes tab"}, {"see": f"Changed/{name}"},
             {"click": f"Open in/{name}"}, {"see": f"Open Finder/{name}"},
             {"see": f"Open Terminal/{name}"}, {"see": f"Open VS Code/{name}"},
             {"key": "escape"}, {"absent": f"Open Finder/{name}"},
@@ -265,7 +265,7 @@ def check(binary):
             {"click": "Send first message"}, {"see": "Codex/Started from the default branch."},
             {"see": "thread/Start from default base-only.txt"},
             {"click": "Create"}, *launch_thread(checkout, "Isolated review", branch="feature/review", base="origin/topic"),
-            {"see": "Changed/base-only.txt"},
+            {"click": "Changes tab"}, {"see": "Changed/base-only.txt"},
             {"click": "All changes"}, {"see": "Change filter/Uncommitted files"},
             {"key": "down"}, {"key": "down"}, {"key": "enter"},
             {"see": "Working tree clean"}, {"absent": f"Changed/{name}"},
@@ -335,7 +335,7 @@ def check(binary):
 
         (checkout / other_name).write_text("first edit\n")
         run_window(binary, state, [
-            {"see": "All changes"}, {"see": f"Changed/{committed_name}"},
+            {"click": "Changes tab"}, {"see": "All changes"}, {"see": f"Changed/{committed_name}"},
             {"hover": f"Changed/{committed_name}"}, {"click": f"Approve/{committed_name}"},
             {"see": f"Changed/{other_name}"}, {"absent": f"Changed/{committed_name}"},
             {"click": "All changes"}, {"click": "Change filter/Uncommitted files"},
@@ -371,7 +371,7 @@ def check(binary):
         protected = "approved-only.txt"
         (checkout / protected).write_text("keep this approved file\n")
         run_window(binary, state, [
-            {"see": "All changes"}, {"see": f"Changed/{committed_name}"},
+            {"click": "Changes tab"}, {"see": "All changes"}, {"see": f"Changed/{committed_name}"},
             {"click": "All changes"}, {"click": "Change filter/Uncommitted files"},
             {"see": "Uncommitted files"}, {"absent": f"Changed/{committed_name}"},
             {"see": f"Changed/{name}"}, {"see": f"Changed/{other_name}"},

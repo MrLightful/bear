@@ -279,7 +279,7 @@ def check_projects(executable, root, env):
         "commit", "-qm", "Commit in detached worktree",
     ], check=True)
     run_window(executable, state, [
-        {"resize": [1120, 740]}, {"click": "thread/Reuse Atlas"},
+        {"resize": [1120, 740]}, {"click": "thread/Reuse Atlas"}, {"click": "Changes tab"},
         {"see": "Changed/atlas/tracked.txt"}, {"see": "Changed/api/tracked.txt"},
         {"see": "Changed/desktop/committed.txt"},
         {"click": "Changed/api/tracked.txt"}, {"see": "Diff line/+api edited"},
@@ -642,7 +642,7 @@ exec /usr/bin/git "$@"
             {"click": "Settings"}, {"click": "Appearance"}, {"click": "Light"}, {"see": "thread/Background"}, {"click": "Back to Settings"}, {"click": "Back to workspace"},
             {"click": "Message"}, {"type": "Review my draft"},
             {"click": "Settings"}, {"click": "Back to workspace"},
-            {"see": "All changes"},
+            {"click": "Changes tab"}, {"see": "All changes"},
             {"click": "Hide changes"}, {"absent": "Changes tab"}, {"click": "Send"},
             {"see": "Codex/reply Review my draft"},
         ], dict(env, PATH=f"{root}:{env['PATH']}"))

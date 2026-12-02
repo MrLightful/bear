@@ -93,6 +93,27 @@ def check_stash(executable, checkout, env):
     ], dict(env, HUGGLER_CODEX=str(ROOT / "tests/fixtures/context-provider.py")))
 
 
+def check_side_chat(executable, checkout, env):
+    state = checkout / "side-chat-state"
+    run_window(executable, state, [
+        {"resize": [1120, 740]}, *launch_thread(checkout, "Side chat history"),
+        {"see": "Hide overview"}, {"absent": "New side chat"},
+        *send_message("/btw"), {"see": "Side chat message"},
+        {"above": ["Overview tab", "Switch side chat"]},
+        {"in_lower_half": "Switch side chat"},
+        {"click": "Close side chat"}, {"absent": "Side chat message"},
+    ], env)
+    run_window(executable, state, [
+        {"resize": [1120, 740]}, {"see": "New side chat"},
+        {"absent": "Side chat message"}, {"resize": [640, 440]},
+        {"click": "Traces tab"}, *send_message("/side"),
+        {"click": "Side chat message"}, {"type": "Line one"}, {"key": "shift-enter"},
+        {"type": "Line two"}, {"key": "shift-enter"}, {"type": "Line three"},
+        {"above": ["Send side message", "Hide bottom panel"]},
+        {"above": ["Overview tab", "Switch side chat"]},
+    ], env)
+
+
 def main():
     executable = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory() as tmp:
@@ -100,6 +121,7 @@ def main():
         subprocess.run(["git", "init", "-q", tmp], check=True)
         check_stash(executable, checkout, os.environ)
         check_turn_rail(executable, checkout, os.environ)
+        check_side_chat(executable, checkout, os.environ)
         state = checkout / "state"
         run_window(executable, state, launch_thread(checkout, "Long history"), os.environ)
         long_message = "a" * 8192 + " a unique ending"
@@ -335,7 +357,7 @@ def main():
             {"click": "Explain result"}, {"see": "You/Explain the result and point out how to verify it."},
             {"see": "Explain result"}, {"click": "Message"}, {"type": "My own question"},
             {"click": "Explain result"}, {"key": "tab"},
-            {"click": "Show changes"}, {"see": "Changes tab"}, {"see": "Resize changes"}, {"key": "cmd-l"},
+            {"click": "Show overview"}, {"see": "Overview tab"}, {"see": "Resize overview"}, {"key": "cmd-l"},
             {"absent": "Changes tab"}, {"key": "cmd-right"},
             {"type": " about the tests"}, {"click": "Send"}, {"see": "You/My own question about the tests"},
             *send_message("No follow-ups"), {"see": "Codex/reply No follow-ups"}, {"absent": "Explain result"},

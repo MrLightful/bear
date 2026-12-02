@@ -317,9 +317,9 @@ def check(binary, *, settlement_only=False, references_only=False, overview_only
             }))
 
         hidden = ({"absent": "Checking PR…"}, {"absent": "Create PR"})
-        show(None, *launch_thread(checkout, "Review", current=True), {"see": "Hide changes"}, *hidden)
+        show(None, *launch_thread(checkout, "Review", current=True), {"see": "Hide overview"}, *hidden)
         (checkout / "ignored.log").write_text("Ignore this.\n")
-        show(None, {"see": "Hide changes"}, *hidden)
+        show(None, {"see": "Hide overview"}, *hidden)
 
         # Local changes alone make Create PR available. GitHub receives the commit made by the click.
         (checkout / "staged.txt").write_text("Staged content\n")
@@ -386,7 +386,7 @@ def check(binary, *, settlement_only=False, references_only=False, overview_only
 
         with ThreadPoolExecutor() as pool:
             queued = pool.submit(release_when_pr_is_queued)
-            show(None, {"see": "Create PR"}, {"right_of": ["Hide changes", "Create PR"]},
+            show(None, {"see": "Create PR"}, {"right_of": ["Hide overview", "Create PR"]},
                  *send_message("Finish the pending review changes."),
                  {"contains": "Preparing the final review change."},
                  {"click": "Create PR"}, {"see": "You//create-pr"}, {"see": "Merge"})
@@ -461,7 +461,7 @@ def check(binary, *, settlement_only=False, references_only=False, overview_only
              {"see": "Auto-merge on"})
         show(dict(pr, isMergeQueueEnabled=True), {"resize": [640, 440]}, {"see": "Queue merge"},
              {"next_prompt_answer": 1}, {"click": "Queue merge"},
-             {"right_of": ["Show changes", "Merge queued"]})
+             {"right_of": ["Show overview", "Merge queued"]})
         show(pr, {"see": "Merge"}, {"next_prompt_answer": 0}, {"click": "Merge"}, {"see": "Merge"})
         assert json.loads(fixture.read_text())["state"] == "OPEN"
         changed_head = dict(pr, headRefOid="0" * 40)
@@ -495,7 +495,7 @@ def check(binary, *, settlement_only=False, references_only=False, overview_only
         checkout = root / "repository"
         commit("Local commit on main")
         (checkout / "local.txt").write_text("Local changes on main.\n")
-        show(None, *launch_thread(checkout, "Base checkout", current=True), {"see": "Hide changes"}, *hidden)
+        show(None, *launch_thread(checkout, "Base checkout", current=True), {"see": "Hide overview"}, *hidden)
     print("Native PR actions passed with a local GitHub fixture and a scripted Codex peer")
 
 
@@ -504,8 +504,7 @@ def check_overview(binary, state, checkout, env, fixture):
     run_window(binary, state, [
         *launch_thread(checkout, "PR overview", current=True),
         *send_message("Inspect [#25](https://github.com/fixture/project/pull/25) please."),
-        {"absent": "Open in"},
-        {"click": "Overview tab"},
+        {"see": "Open in"},
         {"see": "#12 Fixture open reference"},
         {"see": "#13 Second review PR"},
         {"see": "#25 Fixture merged reference"},
