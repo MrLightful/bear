@@ -325,21 +325,49 @@ impl Desktop {
         self.report(result, cx);
     }
 
-    fn move_queued(&mut self, drag: &QueueDrag, target: &RunId, cx: &mut Context<Self>) {
-        let Some(thread) = self
-            .current
-            .as_ref()
-            .filter(|thread| thread.id == drag.thread)
-        else {
-            return;
-        };
-        let queue = &self.workspaces[&thread.id].queue;
-        if let Some(source) = queue.row_index(&drag.run)
-            && let Some(destination) = queue.row_index(target)
-            && let Some(action) = queue.move_action(source, destination)
-        {
-            self.queue_action(thread.id.clone(), action, cx);
+    fn queue_steering_target<'a>(&self, thread: &'a ConversationDetail) -> Option<&'a RunId> {
+        let run = thread.foreground_run.as_ref()?;
+        (run.status == RunStatus::Running
+            && run.native_turn.is_some()
+            && self.runtime.provider_instances().any(|provider| {
+                provider.id == thread.provider_instance && provider.driver == Provider::Codex
+            }))
+        .then_some(&run.id)
+    }
+
+    fn steer_queued(
+        &mut self,
+        thread: ThreadId,
+        run: RunId,
+        active: RunId,
+        message: &MessageId,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> huggler::Result<()> {
+        let text = self.runtime.read_message_body(&thread, message)?;
+        if text.trim().is_empty() {
+            return Err(huggler::Error::Invalid("empty steering message".into()));
         }
+        // Claim the queued run before steering. If the scheduler already took it,
+        // cancellation fails and the message follows its normal delivery path.
+        self.dispatch_queue_action(thread.clone(), Action::CancelQueued { run })?;
+        match self.runtime.dispatch(Command {
+            id: CommandId(Uuid::new_v4().to_string()),
+            thread_id: thread.clone(),
+            action: Action::Steer {
+                active,
+                text: text.clone(),
+            },
+        }) {
+            Ok(receipt) => self.watch_steering(receipt, text, window, cx),
+            Err(error) => self.record_error(
+                Some(&thread),
+                format!("Could not steer the turn. {error}"),
+                Some(text),
+                cx,
+            ),
+        }
+        self.refresh(cx)
     }
 
     fn drop_queued(&mut self, drag: &QueueDrag, window: &mut Window, cx: &mut Context<Self>) {
@@ -518,14 +546,8 @@ impl Desktop {
                         .on_drop(cx.listener(Self::drop_queued))
                         .children(queue.messages.iter().enumerate().map(|(index, message)| {
                             let offset = offsets.get(index).copied().unwrap_or_default();
-                            let row = self.queued_row(
-                                thread,
-                                queue,
-                                index,
-                                message,
-                                source == Some(index),
-                                cx,
-                            );
+                            let row =
+                                self.queued_row(thread, queue, message, source == Some(index), cx);
                             div().flex_shrink_0().child(
                                 div().relative().top(offset).child(row).when(
                                     source == Some(index),
@@ -555,13 +577,14 @@ impl Desktop {
         &self,
         thread: &ConversationDetail,
         queue: &MessageQueue,
-        index: usize,
         message: &QueuedMessage,
         ghost: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let group = "queued-message-row";
         let row = v_flex()
             .id(SharedString::from(message.run.0.clone()))
+            .group(group)
             .px_3()
             .py_2()
             .flex_shrink_0()
@@ -626,6 +649,9 @@ impl Desktop {
                 .into_any_element();
         }
 
+        let steering_target = (!message.has_files)
+            .then(|| self.queue_steering_target(thread))
+            .flatten();
         let drag = QueueDrag {
             thread: thread.id.clone(),
             run: message.run.clone(),
@@ -680,30 +706,34 @@ impl Desktop {
                     .flex_1()
                     .min_w_0(),
                 )
-                .children(
-                    [
-                        (index.checked_sub(1), IconName::ArrowUp, "Move up"),
-                        (Some(index + 1), IconName::ArrowDown, "Move down"),
-                    ]
-                    .into_iter()
-                    .map(|(target, icon, label)| {
-                        let target = target
-                            .and_then(|index| queue.messages.get(index))
-                            .map(|message| message.run.clone());
-                        let drag = drag.clone();
-                        Button::new(label)
+                .children(steering_target.map(|active| {
+                    let active = active.clone();
+                    let thread = thread.id.clone();
+                    let run = message.run.clone();
+                    let id = message.id.clone();
+                    control!(
+                        format!("Steer queued/{}", message.preview),
+                        Button::new("steer-queued-message")
                             .ghost()
                             .xsmall()
-                            .icon(icon)
-                            .tooltip(label)
-                            .disabled(target.is_none())
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                if let Some(target) = &target {
-                                    view.move_queued(&drag, target, cx);
-                                }
+                            .label("Steer")
+                            .opacity(0.)
+                            .group_hover(group, |style| style.opacity(1.))
+                            .focus(|style| style.opacity(1.))
+                            .tooltip("Send into the current turn")
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                let result = view.steer_queued(
+                                    thread.clone(),
+                                    run.clone(),
+                                    active.clone(),
+                                    &id,
+                                    window,
+                                    cx,
+                                );
+                                view.report(result, cx);
                             }))
-                    }),
-                )
+                    )
+                }))
                 .child(control!(
                     format!("Edit queued/{}", message.preview),
                     Button::new("edit-queued-message")
