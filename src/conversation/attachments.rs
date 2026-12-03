@@ -1266,57 +1266,46 @@ impl Desktop {
         let show = |file: &DraftFile| {
             file.position.is_none() || setup_text.as_ref().is_some_and(|text| file.is_active(text))
         };
-        if !draft.loading && !draft.files.iter().any(show) {
+        if !draft.files.iter().any(show) {
             return None;
         }
         Some(
-            h_flex()
-                .gap_1()
-                .flex_wrap()
-                .children(
-                    draft
-                        .files
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, file)| show(file))
-                        .map(|(index, entry)| {
-                            let file = &entry.file;
-                            let title = format!("Remove {}", file.name);
-                            control!(
-                                title.clone(),
-                                attachment_chip(
-                                    ("remove-attachment", index),
-                                    &file.name,
-                                    px(168.),
-                                    cx
-                                )
+            h_flex().gap_1().flex_wrap().children(
+                draft
+                    .files
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, file)| show(file))
+                    .map(|(index, entry)| {
+                        let file = &entry.file;
+                        let title = format!("Remove {}", file.name);
+                        control!(
+                            title.clone(),
+                            attachment_chip(("remove-attachment", index), &file.name, px(168.), cx)
                                 .child(
                                     Icon::new(IconName::Close)
                                         .with_size(px(11.))
                                         .flex_shrink_0()
                                 )
                                 .tooltip(title)
-                                .on_click(cx.listener(
-                                    move |view, _, window, cx| {
-                                        let thread = view.current.as_ref().map(|t| t.id.clone());
-                                        let draft = view.attachments_mut(thread.as_ref());
-                                        let removed = draft.files.remove(index);
-                                        if let Some(position) = removed.position {
-                                            view.starter.update(cx, |input, cx| {
-                                                let text = input.value().replace(
-                                                    &reference(position, &removed.file.name),
-                                                    "",
-                                                );
-                                                input.set_value(text, window, cx);
-                                            });
-                                        }
-                                        cx.notify();
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    let thread = view.current.as_ref().map(|t| t.id.clone());
+                                    let draft = view.attachments_mut(thread.as_ref());
+                                    let removed = draft.files.remove(index);
+                                    if let Some(position) = removed.position {
+                                        view.starter.update(cx, |input, cx| {
+                                            let text = input.value().replace(
+                                                &reference(position, &removed.file.name),
+                                                "",
+                                            );
+                                            input.set_value(text, window, cx);
+                                        });
                                     }
-                                ))
-                            )
-                        }),
-                )
-                .when(draft.loading, |row| row.child(hint("Selecting files…", cx))),
+                                    cx.notify();
+                                }))
+                        )
+                    }),
+            ),
         )
     }
 }
