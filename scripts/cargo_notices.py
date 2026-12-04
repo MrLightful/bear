@@ -69,8 +69,8 @@ def write_notices(root, resources, target, features, *, manifest="Cargo.toml", c
             texts[(root / "vendor/ghostty-vt/LICENSE").read_text(encoding="utf-8").strip()].add(
                 "libghostty-vt 1.0.1 / https://github.com/ghostty-org/ghostty/tree/vt-1.0.1"
             )
-        texts[(root / "assets/dm-sans/OFL.txt").read_text(encoding="utf-8").strip()].add(
-            "DM Sans / https://github.com/googlefonts/dm-fonts/tree/4412393b7d2de9fe7a92064c2dce9b5af5d7fd26/Sans"
+        texts[(root / "assets/nunito-sans/OFL.txt").read_text(encoding="utf-8").strip()].add(
+            "Nunito Sans / https://github.com/google/fonts/tree/main/ofl/nunitosans"
         )
         texts[(root / "assets/provider-logos/LICENSE").read_text(encoding="utf-8").strip()].add(
             "Provider marks from theSVG / https://github.com/GLINCKER/thesvg/tree/551229c188b4ab6e2d8b5763b9633ec91206d04c"

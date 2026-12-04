@@ -675,22 +675,12 @@ impl Desktop {
         let chat_active = documents.and_then(DocumentTabs::active).is_none();
         let theme = cx.theme();
         h_flex()
-            .relative()
             .h_9()
-            .items_end()
             .flex_shrink_0()
             .px_2()
-            .gap_0p5()
-            .bg(theme.sidebar)
-            .child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .right_0()
-                    .h_px()
-                    .bg(theme.border),
-            )
+            .gap_1()
+            .border_b_1()
+            .border_color(theme.border)
             .child(tab_surface(chat_active, cx).child(control!(
                 "Chat tab",
                 Button::new("chat-tab")
@@ -722,8 +712,8 @@ impl Desktop {
                             .child(
                                 h_flex()
                                     .id("document-tabs")
-                                    .h_8()
-                                    .gap_0p5()
+                                    .h_7()
+                                    .gap_1()
                                     .overflow_x_scroll()
                                     .track_scroll(&documents.scroll)
                                     .children(documents.tabs.iter().enumerate().map(
@@ -772,20 +762,14 @@ pub(super) fn tab_icon_button(
         )
 }
 
-pub(super) fn tab_surface(active: bool, cx: &App) -> Div {
+fn tab_surface(active: bool, cx: &App) -> Div {
     let theme = cx.theme();
     let hover = theme.muted;
     h_flex()
-        .h_8()
+        .h_7()
         .flex_none()
-        .rounded_t_md()
-        .border_t_1()
-        .border_l_1()
-        .border_r_1()
-        .border_color(transparent_black())
-        .when(active, |tab| {
-            tab.bg(theme.background).border_color(theme.border)
-        })
+        .rounded(theme.radius)
+        .when(active, |tab| tab.bg(theme.accent))
         .when(!active, |tab| tab.hover(move |style| style.bg(hover)))
 }
 

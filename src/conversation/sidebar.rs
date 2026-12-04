@@ -149,12 +149,12 @@ impl SidebarEdge {
         name: &'static str,
         width: f32,
         max_width: f32,
-        narrow: bool,
         window: &mut Window,
         cx: &mut Context<Desktop>,
     ) -> Div {
         let handle = crate::ui::resize_handle(name, window, cx)
             .size_full()
+            .rounded_full()
             .occlude()
             .cursor_col_resize()
             .tooltip(move |window, cx| {
@@ -185,14 +185,12 @@ impl SidebarEdge {
             .on_drag(self, |_, _, _, cx| cx.new(|_| EmptyView));
         control!(name, handle)
             .absolute()
-            .top_0()
-            .bottom_0()
-            .w(px(8.))
+            .top(PANEL_GAP)
+            .bottom(PANEL_GAP)
+            .w(PANEL_GAP)
             .map(|handle| match self {
-                Self::Left => handle.left(px(width - 4.)),
-                Self::Right => handle
-                    .right(px(width - 4.))
-                    .when(narrow, |handle| handle.top_10()),
+                Self::Left => handle.left(px(width) + PANEL_GAP),
+                Self::Right => handle.right(px(width) + PANEL_GAP),
             })
     }
 }

@@ -464,13 +464,10 @@ impl Desktop {
         } else {
             "Queued"
         };
-        v_flex()
-            .mx_6()
+        panel_frame(v_flex(), cx)
+            .mx_4()
+            .mb(PANEL_GAP)
             .flex_shrink_0()
-            .rounded_t_lg()
-            .border_1()
-            .border_b_0()
-            .border_color(border)
             .child(
                 h_flex()
                     .px_2()

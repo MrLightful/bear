@@ -738,10 +738,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let panel = v_flex()
-            .border_t_1()
-            .border_color(cx.theme().sidebar_border)
-            .child(self.side_chat_header(parent, cx));
+        let panel = panel_frame(v_flex(), cx).child(self.side_chat_header(parent, cx));
         let Some(side) = self.workspaces[parent].side_chats.active() else {
             return panel.flex_shrink_0();
         };
@@ -879,7 +876,6 @@ impl Desktop {
             .flex_1()
             // Keep the composer usable when the bottom panel shortens the sidebar overlay.
             .min_h(rems(10.))
-            .overflow_hidden()
             .child(history)
             .child(
                 Self::composer_surface(cx)

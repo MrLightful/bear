@@ -561,23 +561,17 @@ impl Desktop {
             Some(_) => "Checkout",
             None => "Workspace",
         };
-        let mut details = v_flex()
-            .rounded_md()
-            .bg(cx.theme().muted)
-            .px_2()
-            .py_1p5()
-            .gap_0p5()
-            .child(
-                h_flex()
-                    .id("overview-checkout-path")
-                    .gap_2()
-                    .child(Icon::new(IconName::Folder).xsmall().flex_shrink_0())
-                    .child(label(checkout_name).flex_1().min_w_0().truncate())
-                    .child(hint(checkout_kind, cx).flex_shrink_0())
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(path.clone()).build(window, cx)
-                    }),
-            );
+        let mut details = panel_frame(v_flex(), cx).px_2().py_1p5().gap_0p5().child(
+            h_flex()
+                .id("overview-checkout-path")
+                .gap_2()
+                .child(Icon::new(IconName::Folder).xsmall().flex_shrink_0())
+                .child(label(checkout_name).flex_1().min_w_0().truncate())
+                .child(hint(checkout_kind, cx).flex_shrink_0())
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(path.clone()).build(window, cx)
+                }),
+        );
         if current {
             details = details.children(self.overview.branches.iter().map(|(root, branch)| {
                 let branch = if root == &workspace.root {

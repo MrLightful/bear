@@ -8,36 +8,77 @@ use gpui_component::{
 use std::{path::PathBuf, rc::Rc};
 
 pub(crate) const INLINE_CHIP_RADIUS: Pixels = px(5.);
+pub(crate) const PANEL_GAP: Pixels = px(8.);
+pub(crate) const PANEL_RADIUS: Pixels = px(10.);
+
+pub(crate) fn panel_frame(panel: Div, cx: &App) -> Div {
+    panel
+        .rounded(PANEL_RADIUS)
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(cx.theme().background)
+        .overflow_hidden()
+}
 
 pub(crate) fn init_theme(cx: &mut App) {
     let theme = Theme::global_mut(cx);
-    let dark = &mut Rc::make_mut(&mut theme.dark_theme).colors;
-    dark.background = Some("#171615".into());
-    dark.sidebar = Some("#201e1c".into());
-    dark.sidebar_accent = Some("#302d2a".into());
-    dark.secondary = dark.sidebar_accent.clone();
-    dark.secondary_hover = Some("#3a3632".into());
-    dark.secondary_active = dark.secondary_hover.clone();
-    dark.muted = Some("#2c2926".into());
-    dark.muted_foreground = Some("#aaa49e".into());
-    dark.border = Some("#34312e".into());
-    dark.sidebar_border = dark.border.clone();
-    dark.popover = Some("#252220".into());
-    dark.accent = dark.sidebar_accent.clone();
+    // Lunaris's Paper & Ink palette, converted from OKLCH to sRGB for GPUI.
+    let light = Rc::make_mut(&mut theme.light_theme);
+    let dark = Rc::make_mut(&mut theme.dark_theme);
+    for palette in [&mut *light, &mut *dark] {
+        palette.radius = Some(8);
+        palette.radius_lg = Some(14);
+    }
+    light.colors.background = Some("#ffffff".into());
+    light.colors.foreground = Some("#0c0a09".into());
+    light.colors.sidebar = Some("#fafaf9".into());
+    light.colors.popover = light.colors.background.clone();
+    light.colors.primary = Some("#1c1917".into());
+    light.colors.primary_foreground = light.colors.sidebar.clone();
+    light.colors.primary_hover = Some("#292524".into());
+    light.colors.primary_active = light.colors.foreground.clone();
+    light.colors.secondary = Some("#f5f5f4".into());
+    light.colors.secondary_foreground = light.colors.primary.clone();
+    light.colors.secondary_hover = Some("#efeeed".into());
+    light.colors.secondary_active = Some("#e7e5e4".into());
+    light.colors.muted_foreground = Some("#79716b".into());
+    light.colors.border = Some("#e7e5e4".into());
+    light.colors.input = light.colors.border.clone();
+    light.colors.ring = Some("#a6a09b".into());
+    light.colors.danger = Some("#e7000b".into());
 
-    let light = &mut Rc::make_mut(&mut theme.light_theme).colors;
-    light.background = Some("#f9f9f9".into());
-    light.sidebar = Some("#f4f4f4".into());
-    light.sidebar_accent = Some("#dfdfdf".into());
-    light.secondary = Some("#efefef".into());
-    light.secondary_hover = Some("#eaeaea".into());
-    light.secondary_active = light.sidebar_accent.clone();
-    light.muted = light.secondary.clone();
-    light.muted_foreground = Some("#606060".into());
-    light.border = Some("#dfdfdf".into());
-    light.sidebar_border = light.border.clone();
-    light.popover = Some("#fafafa".into());
-    light.accent = light.secondary.clone();
+    dark.colors.background = Some("#0c0a09".into());
+    dark.colors.foreground = Some("#fafaf9".into());
+    dark.colors.sidebar = Some("#1c1917".into());
+    dark.colors.popover = dark.colors.background.clone();
+    dark.colors.primary = Some("#e7e5e4".into());
+    dark.colors.primary_foreground = dark.colors.sidebar.clone();
+    dark.colors.primary_hover = dark.colors.foreground.clone();
+    dark.colors.primary_active = Some("#d6d3d1".into());
+    dark.colors.secondary = Some("#292524".into());
+    dark.colors.secondary_foreground = dark.colors.foreground.clone();
+    dark.colors.secondary_hover = Some("#33302e".into());
+    dark.colors.secondary_active = Some("#3b3634".into());
+    dark.colors.muted_foreground = Some("#a6a09b".into());
+    dark.colors.border = Some("#ffffff1a".into());
+    dark.colors.input = Some("#ffffff26".into());
+    dark.colors.ring = Some("#79716b".into());
+    dark.colors.danger = Some("#ff6467".into());
+
+    for colors in [&mut light.colors, &mut dark.colors] {
+        colors.accent = colors.secondary.clone();
+        colors.accent_foreground = colors.secondary_foreground.clone();
+        colors.muted = colors.secondary.clone();
+        colors.sidebar_accent = colors.accent.clone();
+        colors.sidebar_accent_foreground = colors.accent_foreground.clone();
+        colors.sidebar_border = colors.border.clone();
+        colors.sidebar_foreground = colors.foreground.clone();
+        colors.popover_foreground = colors.foreground.clone();
+        colors.danger_foreground = Some("#0c0a09".into());
+        colors.danger_hover = colors.danger.clone();
+        colors.danger_active = colors.danger.clone();
+    }
+    light.colors.danger_foreground = light.colors.background.clone();
 
     let active = if theme.is_dark() {
         theme.dark_theme.clone()

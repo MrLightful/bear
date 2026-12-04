@@ -153,7 +153,7 @@ def main():
         run_window(executable, state, steps, os.environ)
         run_window(executable, state, [
             {"resize": [640, 440]},
-            {"center_x": ["Resize conversations", 240]}, {"click": "Create"},
+            {"center_x": ["Resize conversations", 226]}, {"click": "Create"},
             {"see": "First message"}, {"click": "thread/Long history"}, {"see": "active-turn/32"},
         ], os.environ)
         env = dict(os.environ, HUGGLER_CODEX=str(ROOT / "tests/fixtures/context-provider.py"),

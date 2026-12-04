@@ -49,7 +49,7 @@ use crate::{
     paths::StoragePaths,
     questions::Questions,
     settings::{FollowUp, Preferences, SendShortcut, Settings, SettingsEvent, SettingsTarget},
-    ui::{field, heading, hint, label},
+    ui::{PANEL_GAP, field, heading, hint, label, panel_frame},
 };
 use gpui::{prelude::*, *};
 use gpui_component::{
@@ -73,6 +73,7 @@ use std::{
 use uuid::Uuid;
 
 const NARROW_VIEWPORT_WIDTH: Pixels = px(900.);
+const WORKSPACE_HEADER_HEIGHT: Rems = Rems(2.5);
 
 pub(crate) const COMPOSER_CONTEXT: &str = "HugglerComposer";
 
@@ -1971,7 +1972,7 @@ impl Desktop {
                     .child(title.to_owned()),
             );
         h_flex()
-            .h_10()
+            .h(WORKSPACE_HEADER_HEIGHT)
             .flex_shrink_0()
             .px_4()
             .border_b_1()
@@ -2014,6 +2015,8 @@ impl Desktop {
             .py_1()
             .px_1()
             .gap_0p5()
+            .border_b_1()
+            .border_color(cx.theme().border)
             .children(
                 [
                     WorkspaceTab::Overview,
@@ -2100,13 +2103,7 @@ impl Desktop {
     }
 
     fn composer_surface(cx: &App) -> Div {
-        v_flex()
-            .p_3()
-            .gap_2()
-            .rounded_xl()
-            .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().muted.opacity(0.55))
+        panel_frame(v_flex(), cx).p_3().gap_2()
     }
 
     fn launch_form(
@@ -2602,13 +2599,22 @@ impl Render for Desktop {
                 && self.workspace_tab == WorkspaceTab::Overview,
             cx,
         );
+        let gap = f32::from(PANEL_GAP);
+        let sidebar_space = viewport - gap * if narrow { 3. } else { 4. } - 2.;
         let left_max =
-            SidebarEdge::Left.max_width(viewport, narrow, self.right_sidebar.width, right);
-        let right_max = SidebarEdge::Right.max_width(viewport, narrow, self.navigation.width, left);
+            SidebarEdge::Left.max_width(sidebar_space, narrow, self.right_sidebar.width, right);
+        let right_max =
+            SidebarEdge::Right.max_width(sidebar_space, narrow, self.navigation.width, left);
         let left_width = self.navigation.width.min(left_max);
         let right_width = self.right_sidebar.width.min(right_max);
-        let conversation_width =
-            px(viewport - left_width * left - if narrow { 0. } else { right_width * right });
+        let right_docked = if narrow { 0. } else { right };
+        let conversation_width = px(viewport
+            - 2. * gap
+            - (left_width + gap) * left
+            - (right_width + gap) * right_docked
+            - 2.);
+        let overlay_top = PANEL_GAP + WORKSPACE_HEADER_HEIGHT.to_pixels(window.rem_size()) + px(1.);
+
         div()
             .flex()
             .track_focus(&self.focus)
@@ -2643,24 +2649,23 @@ impl Render for Desktop {
             )
             .relative()
             .size_full()
-            .bg(cx.theme().background)
+            .p(PANEL_GAP)
+            .bg(cx.theme().sidebar)
             .text_color(cx.theme().foreground)
             .when(left > 0., |layout| {
                 layout.child(
                     h_flex()
                         .w(px(left_width * left))
+                        .mr(PANEL_GAP * left)
                         .flex_shrink_0()
                         .overflow_hidden()
                         .justify_end()
                         .child(
-                            v_flex()
+                            panel_frame(v_flex(), cx)
                                 .h_full()
                                 .w(px(left_width))
                                 .track_focus(&self.navigation.focus)
                                 .flex_shrink_0()
-                                .bg(cx.theme().sidebar)
-                                .border_r_1()
-                                .border_color(cx.theme().sidebar_border)
                                 .p_3()
                                 .gap_3()
                                 .child(
@@ -2813,14 +2818,14 @@ impl Render for Desktop {
                                     );
                                     sidebar
                                 })
-                                .child(self.conversation_sidebar(left_width, window, cx)),
+                                .child(self.conversation_sidebar(left_width - 2., window, cx)),
                         ),
                 )
             })
-            .child(
-                v_flex()
+            .child({
+                let workspace = panel_frame(v_flex(), cx)
                     .flex_1()
-                    .min_w_0()
+                    .min_h_0()
                     .when(self.local_workspace_visible(), |pane| {
                         pane.child(self.workspace_header(navigation_open, right_open, cx))
                             .child(self.document_tab_strip(window, cx))
@@ -2892,13 +2897,19 @@ impl Render for Desktop {
                                 }
                             }
                             None => self.launch_form(
-                                viewport - left_width * left < 800.,
+                                conversation_width < px(800.),
                                 conversation_width,
                                 window,
                                 cx,
                             ),
                         }
-                    })
+                    });
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .gap(PANEL_GAP)
+                    .child(workspace)
                     .when_some(
                         self.current
                             .as_ref()
@@ -2912,14 +2923,13 @@ impl Render for Desktop {
                                 cx,
                             ))
                         },
-                    ),
-            )
+                    )
+            })
             .when(left == 1., |layout| {
                 layout.child(SidebarEdge::Left.handle(
                     "Resize conversations",
                     left_width,
                     left_max,
-                    narrow,
                     window,
                     cx,
                 ))
@@ -2934,7 +2944,7 @@ impl Render for Desktop {
                         WorkspaceTab::Overview => self
                             .overview_panel(
                                 thread,
-                                px(right_width) - window.rem_size() * 1.5 - px(1.),
+                                px(right_width) - window.rem_size() * 1.5 - px(2.),
                                 cx,
                             )
                             .into_any_element(),
@@ -2944,31 +2954,31 @@ impl Render for Desktop {
                     layout.child(
                         div()
                             .w(px(right_width * right))
+                            .ml(PANEL_GAP * right_docked)
                             .overflow_hidden()
                             .flex_shrink_0()
                             // Keep file clicks inside the panel even when it covers the workspace.
                             .occlude()
                             .when(narrow, |panel| {
-                                panel
-                                    .absolute()
-                                    .right_0()
-                                    .top_10()
-                                    .bottom(px(workspace.bottom_panel.height(bottom, window)))
+                                panel.absolute().right(PANEL_GAP).top(overlay_top).bottom(
+                                    PANEL_GAP * 2.
+                                        + px(workspace.bottom_panel.height(bottom, window)),
+                                )
                             })
                             .child(
                                 v_flex()
                                     .w(px(right_width))
                                     .track_focus(&self.right_sidebar.focus)
                                     .h_full()
-                                    .border_l_1()
-                                    .border_color(cx.theme().sidebar_border)
-                                    .bg(cx.theme().sidebar)
                                     .child(
-                                        v_flex()
+                                        panel_frame(v_flex(), cx)
                                             .flex_1()
                                             .min_h_0()
-                                            .overflow_hidden()
-                                            .child(self.workspace_tabs(right_width, workspace, cx))
+                                            .child(self.workspace_tabs(
+                                                right_width - 2.,
+                                                workspace,
+                                                cx,
+                                            ))
                                             .child(
                                                 div()
                                                     .flex_1()
@@ -2978,12 +2988,21 @@ impl Render for Desktop {
                                             ),
                                     )
                                     .when(self.shows_side_chat(&thread.id), |sidebar| {
-                                        sidebar.child(self.side_chat_panel(
-                                            &thread.id,
-                                            px(right_width),
-                                            window,
-                                            cx,
-                                        ))
+                                        sidebar
+                                            .child(
+                                                div()
+                                                    .h(PANEL_GAP)
+                                                    .flex_shrink_0()
+                                                    .when(narrow, |gutter| {
+                                                        gutter.bg(cx.theme().sidebar)
+                                                    }),
+                                            )
+                                            .child(self.side_chat_panel(
+                                                &thread.id,
+                                                px(right_width - 2.),
+                                                window,
+                                                cx,
+                                            ))
                                     }),
                             ),
                     )
@@ -3001,11 +3020,17 @@ impl Render for Desktop {
                     };
                     layout.child(
                         SidebarEdge::Right
-                            .handle(resize, right_width, right_max, narrow, window, cx)
+                            .handle(resize, right_width, right_max, window, cx)
                             .when(narrow, |handle| {
-                                handle.bottom(px(self.workspaces[&thread.id]
-                                    .bottom_panel
-                                    .height(bottom, window)))
+                                handle
+                                    .top(overlay_top)
+                                    .bottom(
+                                        PANEL_GAP * 2.
+                                            + px(self.workspaces[&thread.id]
+                                                .bottom_panel
+                                                .height(bottom, window)),
+                                    )
+                                    .right(px(right_width) + PANEL_GAP / 2.)
                             }),
                     )
                 },
@@ -3014,9 +3039,12 @@ impl Render for Desktop {
                 cx.listener(move |view, event: &DragMoveEvent<SidebarEdge>, _, cx| {
                     let x = f32::from(event.event.position.x - event.bounds.left());
                     match event.drag(cx) {
-                        SidebarEdge::Left => view.navigation.width = x.clamp(160., left_max),
+                        SidebarEdge::Left => {
+                            view.navigation.width = (x - gap * 1.5).clamp(160., left_max)
+                        }
                         SidebarEdge::Right => {
-                            view.right_sidebar.width = (viewport - x).clamp(160., right_max)
+                            let edge = if narrow { gap } else { gap * 1.5 };
+                            view.right_sidebar.width = (viewport - x - edge).clamp(160., right_max)
                         }
                     }
                     cx.notify();

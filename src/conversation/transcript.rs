@@ -124,12 +124,9 @@ pub(crate) fn permission_card(
         .or_else(|| input["reason"].as_str())
         .map(str::to_owned)
         .unwrap_or_else(|| format!("{input:#}"));
-    v_flex()
+    panel_frame(v_flex(), cx)
         .gap_2()
         .p_3()
-        .border_1()
-        .rounded_lg()
-        .border_color(cx.theme().border)
         .child(
             h_flex()
                 .gap_2()
@@ -1394,14 +1391,12 @@ pub(super) fn text_preview(
     max_height: Pixels,
     cx: &App,
 ) -> Div {
-    let panel = div()
+    let panel = panel_frame(div(), cx)
         .id(id)
         .w_full()
         .min_w_0()
         .max_h(max_height)
         .overflow_y_scroll()
-        .rounded_md()
-        .bg(cx.theme().muted)
         .p_3()
         .text_xs()
         .line_height(px(18.))

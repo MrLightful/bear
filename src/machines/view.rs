@@ -5,7 +5,7 @@ use crate::{
         markdown_view::{ResponseRenderContext, contains_mermaid_fence, prose},
         permission_card,
     },
-    ui::{field, heading, hint, label},
+    ui::{field, heading, hint, label, panel_frame},
 };
 use gpui::{prelude::*, *};
 use gpui_component::{
@@ -935,12 +935,11 @@ impl Render for RemoteProject {
                                         })),
                                 )
                                 .child(
-                                    v_flex()
+                                    panel_frame(v_flex(), cx)
                                         .gap_2()
-                                        .px_5()
-                                        .py_3()
-                                        .border_t_1()
-                                        .border_color(cx.theme().border)
+                                        .mx_4()
+                                        .mb_3()
+                                        .p_3()
                                         .child(control!(
                                             "Remote message",
                                             Input::new(&self.message)
