@@ -48,8 +48,9 @@ impl PrAction {
 }
 
 impl Desktop {
-    pub(super) fn workspace_launcher(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn workspace_launcher(&self, root: &Path, cx: &Context<Self>) -> Div {
         let view = cx.weak_entity();
+        let path = root.display().to_string();
         let launcher = Button::new("open-project")
             .small()
             .compact()
@@ -73,7 +74,15 @@ impl Desktop {
                         }),
                     );
                 }
-                menu
+                let path = path.clone();
+                menu.separator().item(
+                    PopupMenuItem::element(|_, _| {
+                        control!("Copy checkout path", div().child("Copy checkout path"))
+                    })
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
+                    }),
+                )
             });
         control!("Open in", launcher).flex_shrink_0()
     }

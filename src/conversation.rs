@@ -2953,6 +2953,7 @@ impl Render for Desktop {
                             .overview_panel(
                                 thread,
                                 px(right_width) - window.rem_size() * 1.5 - px(2.),
+                                window,
                                 cx,
                             )
                             .into_any_element(),

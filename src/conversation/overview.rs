@@ -9,9 +9,15 @@ use std::{
 #[derive(Default)]
 pub(super) struct Overview {
     thread: Option<ThreadId>,
-    branches: Vec<(PathBuf, String)>,
+    branches: Vec<(PathBuf, CheckoutRef)>,
     repositories: Option<Result<Vec<RepositoryPullRequests>, String>>,
     task: Option<Task<()>>,
+}
+
+#[derive(PartialEq)]
+enum CheckoutRef {
+    Branch(String),
+    Detached(String),
 }
 
 #[derive(PartialEq)]
@@ -483,13 +489,10 @@ impl Desktop {
                         let branches = checkouts
                             .into_iter()
                             .filter_map(|root| {
-                                let branch = git::checkout_branch(&root).or_else(|| {
-                                    git::worktree_head(&root).ok().map(|head| {
-                                        format!(
-                                            "Detached HEAD ({})",
-                                            head.chars().take(7).collect::<String>()
-                                        )
-                                    })
+                                let branch = git::checkout_branch(&root)
+                                    .map(CheckoutRef::Branch)
+                                    .or_else(|| {
+                                    git::worktree_head(&root).ok().map(CheckoutRef::Detached)
                                 })?;
                                 Some((root, branch))
                             })
@@ -543,7 +546,8 @@ impl Desktop {
         &self,
         thread: &ConversationDetail,
         content_width: Pixels,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let workspace = &self.workspaces[&thread.id];
         let project = self.overview_project(&thread.id, cx);
@@ -573,18 +577,87 @@ impl Desktop {
                 }),
         );
         if current {
-            details = details.children(self.overview.branches.iter().map(|(root, branch)| {
-                let branch = if root == &workspace.root {
-                    branch.clone()
-                } else {
-                    let repository = root.strip_prefix(&workspace.root).unwrap_or(root);
-                    format!("{} · {branch}", repository.display())
-                };
-                h_flex()
-                    .gap_2()
-                    .child(label(branch).flex_1().min_w_0().truncate())
-                    .child(hint("Branch", cx).flex_shrink_0())
-            }));
+            details =
+                details.children(self.overview.branches.iter().map(|(root, checkout_ref)| {
+                    let (value, title) = match checkout_ref {
+                        CheckoutRef::Branch(branch) => (branch, branch.clone()),
+                        CheckoutRef::Detached(head) => (
+                            head,
+                            format!(
+                                "Detached HEAD ({})",
+                                head.chars().take(7).collect::<String>()
+                            ),
+                        ),
+                    };
+                    let tooltip = value.clone();
+                    let title = if root == &workspace.root {
+                        title
+                    } else {
+                        let repository = root.strip_prefix(&workspace.root).unwrap_or(root);
+                        format!("{} · {title}", repository.display())
+                    };
+                    h_flex()
+                        .id(SharedString::from(format!(
+                            "overview-ref-{}",
+                            root.display()
+                        )))
+                        .gap_2()
+                        .child(
+                            label(title)
+                                .id("ref-label")
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .tooltip(move |window, cx| {
+                                    gpui_component::tooltip::Tooltip::new(tooltip.clone())
+                                        .build(window, cx)
+                                }),
+                        )
+                        .when(matches!(checkout_ref, CheckoutRef::Branch(_)), |row| {
+                            let branch = value.clone();
+                            let copied_at = window.use_keyed_state(
+                                SharedString::from(format!(
+                                    "overview-copy-{}-{}-{branch}",
+                                    thread.id.0,
+                                    root.display()
+                                )),
+                                cx,
+                                |_, _| None::<std::time::Instant>,
+                            );
+                            let feedback = Duration::from_secs(2);
+                            let copied =
+                                copied_at.read(cx).is_some_and(|at| at.elapsed() < feedback);
+                            row.child(control!(
+                                "Copy branch",
+                                Button::new("overview-copy-branch")
+                                    .ghost()
+                                    .small()
+                                    .compact()
+                                    .icon(if copied {
+                                        IconName::Check
+                                    } else {
+                                        IconName::Copy
+                                    })
+                                    .when(content_width >= px(250.), |button| button
+                                        .label("Copy branch"))
+                                    .tooltip(if copied { "Copied" } else { "Copy branch" })
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            branch.clone(),
+                                        ));
+                                        copied_at.update(cx, |at, _| {
+                                            *at = Some(std::time::Instant::now())
+                                        });
+                                        cx.notify();
+                                        cx.spawn(async move |view, cx| {
+                                            cx.background_executor().timer(feedback).await;
+                                            let _ = view.update(cx, |_, cx| cx.notify());
+                                        })
+                                        .detach();
+                                    }))
+                            ))
+                        })
+                }));
         }
         let checkout = v_flex()
             .w_full()
@@ -594,7 +667,7 @@ impl Desktop {
                 h_flex()
                     .gap_2()
                     .child(heading(name).flex_1().min_w_0().truncate())
-                    .child(self.workspace_launcher(cx)),
+                    .child(self.workspace_launcher(&workspace.root, cx)),
             )
             .child(details);
         let prs = section(section_heading("Pull requests"), cx).child(
