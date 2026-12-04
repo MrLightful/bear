@@ -638,8 +638,6 @@ impl Desktop {
                                     } else {
                                         IconName::Copy
                                     })
-                                    .when(content_width >= px(250.), |button| button
-                                        .label("Copy branch"))
                                     .tooltip(if copied { "Copied" } else { "Copy branch" })
                                     .on_click(cx.listener(move |_, _, _, cx| {
                                         cx.write_to_clipboard(ClipboardItem::new_string(

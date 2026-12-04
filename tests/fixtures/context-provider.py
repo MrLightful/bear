@@ -2,10 +2,39 @@
 """Scripted Codex app-server and ACP peers for context and input assertions."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import time
 from uuid import uuid4
+
+
+readme_scene = os.environ.get("HUGGLER_README_SCREENSHOT") == "1"
+readme_active_prompt = "Implement the retry policy and run the delivery tests."
+readme_attention_prompt = "Replay the failed invoice events."
+readme_side_question = "Does each attempt have its own timeout?"
+readme_responses = {
+    "Review how webhook deliveries are sent.": (
+        "The dispatcher sends each event once and records the outcome. "
+        "I'll keep the retry policy separate so signing and delivery stay independent."
+    ),
+    "Which failures should we retry?": (
+        "Retry **429** and **503** responses. The next attempt should keep the original delivery ID. "
+        "Other 4xx responses are permanent failures."
+    ),
+    "What should the tests cover?": (
+        "Cover rate limits, temporary outages, and a permanent client error. The first two cases "
+        "should schedule a retry. The last should report a failure immediately."
+    ),
+    "What should readers know about retry behavior?": (
+        "The webhook docs should list retryable responses so integrators know when to expect "
+        "another attempt. Keep permanent failures visible in the delivery log."
+    ),
+    readme_side_question: (
+        "Yes. Each attempt has its own **5-second timeout**. "
+        "A timeout is retryable, and the next attempt keeps the same delivery ID."
+    ),
+}
 
 
 if sys.argv[1:] == ["auth", "status", "--json"]:
@@ -30,6 +59,11 @@ def config_revision(config):
 
 def completed():
     text = "reply " + prompt[-30:]
+    if readme_scene:
+        if readme_side_question in prompt:
+            text = readme_responses[readme_side_question]
+        else:
+            text = readme_responses.get(prompt, text)
     if prompt in ("First question", "Explain the result and point out how to verify it."):
         assert "Ground each suggestion in the current task" in developer_instructions
         assert "Omit the block when no action fits." in developer_instructions
@@ -304,6 +338,21 @@ for line in sys.stdin:
                     "threadId": session, "turnId": target, "itemId": item, "delta": delta})
     emit(id=frame["id"], result=result)
     if method == "turn/start":
+        if readme_scene and prompt == readme_attention_prompt:
+            emit(id="approve", method="item/commandExecution/requestApproval", params={
+                "threadId": session, "turnId": turn, "command": "python3 scripts/replay_invoices.py",
+                "availableDecisions": ["accept", "decline"]})
+            continue
+        if readme_scene and prompt == readme_active_prompt:
+            emit(method="item/completed", params={"threadId": session, "turnId": turn, "item": {
+                "type": "agentMessage", "id": "progress", "phase": "commentary",
+                "text": "The retry policy is in place. I'm checking that a repeat attempt keeps the same delivery ID.",
+            }})
+            emit(method="item/started", params={"threadId": session, "turnId": turn, "item": {
+                "type": "commandExecution", "id": "tests", "command": "python3 -m unittest discover -s tests",
+                "status": "inProgress",
+            }})
+            continue
         if (params.get("outputSchema") or {}).get("required") == ["title"]:
             assert ephemeral
             assert json.loads(prompt)["conversation"] == "Please investigate why the upload stalls."

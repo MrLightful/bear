@@ -4,7 +4,7 @@ Bear is an opinionated coding agent orchestration app. It doesn't innovate. It b
 
 Largely inspired by [Conductor](https://www.conductor.build/). Also by [T3 Code](https://t3.codes/), [Claude](https://claude.ai/), and more.
 
-![Bear in dark mode with rounded panels for conversation navigation, chat, workspace overview, side chat, and terminal](docs/images/bear-desktop.png)
+![Bear in dark mode showing Ready, Working, and Needs attention conversations, a scrolled webhook conversation with two queued messages, the Changes panel, side chat, and terminal test results](docs/images/bear-desktop.png)
 
 ## Features
 
