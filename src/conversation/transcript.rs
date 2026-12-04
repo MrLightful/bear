@@ -759,6 +759,12 @@ impl Desktop {
         let thread = thread.id.clone();
         let id = id.clone();
         let copy_id = SharedString::from(format!("copy-{group}"));
+        let footer_id = SharedString::from(format!("footer-{group}"));
+        let footer_focus = window
+            .use_keyed_state(footer_id.clone(), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let footer_focused = footer_focus.contains_focused(window, cx);
         let copied_at = window.use_keyed_state(copy_id.clone(), cx, |_, _| None::<Instant>);
         let copied = copied_at
             .read(cx)
@@ -805,9 +811,21 @@ impl Desktop {
             item.timestamp_ms,
             !outgoing,
             item.turn_duration_ms,
-            copy_button,
+            control!(
+                format!(
+                    "Copy transcript message/{}",
+                    &caption[..caption.floor_char_boundary(80)]
+                ),
+                copy_button
+            ),
             cx,
-        );
+        )
+        .id(footer_id)
+        .track_focus(&footer_focus)
+        .when(!copied && !footer_focused, |footer| footer.opacity(0.))
+        .group_hover(SharedString::from(group.to_owned()), |style| {
+            style.opacity(1.)
+        });
         if outgoing {
             v_flex()
                 .w(content_width)
@@ -1288,7 +1306,7 @@ fn message_footer(
     timestamp_ms: Option<i64>,
     show_duration: bool,
     duration_ms: Option<i64>,
-    copy: Button,
+    copy: Div,
     cx: &App,
 ) -> Div {
     #[cfg(all(feature = "qualification", target_os = "macos"))]
@@ -1318,10 +1336,6 @@ fn message_footer(
         .gap_2()
         .text_xs()
         .text_color(transcript_muted(cx))
-        .invisible()
-        .group_hover(SharedString::from(group.to_owned()), |style| {
-            style.visible()
-        })
         .when_some(author, |footer, author| {
             footer
                 .child(div().min_w_0().truncate().child(author.to_owned()))

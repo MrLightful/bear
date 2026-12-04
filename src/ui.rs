@@ -109,7 +109,12 @@ pub(crate) fn control_text_size() -> Rems {
     rems(0.8125)
 }
 
-pub(crate) fn resize_handle(id: &'static str, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+pub(crate) fn resize_handle(
+    id: &'static str,
+    axis: Axis,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
     let focus = window
         .use_keyed_state(id, cx, |_, cx| {
             cx.focus_handle().tab_index(0).tab_stop(true)
@@ -117,10 +122,36 @@ pub(crate) fn resize_handle(id: &'static str, window: &mut Window, cx: &mut App)
         .read(cx)
         .clone();
     let ring = cx.theme().ring;
+    let foreground = cx.theme().foreground;
+    let focused = focus.is_focused(window);
+    let thickness = if focused { px(3.) } else { px(2.) };
+    let grip_size = match axis {
+        Axis::Horizontal => size(thickness, px(24.)),
+        Axis::Vertical => size(px(24.), thickness),
+    };
     div()
         .id(id)
+        .group(id)
         .track_focus(&focus)
-        .focus(move |style| style.bg(ring))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .id("grip")
+                .w(grip_size.width)
+                .h(grip_size.height)
+                .rounded_full()
+                .bg(if focused {
+                    foreground
+                } else {
+                    cx.theme().muted_foreground.opacity(0.45)
+                })
+                .when(!focused, |grip| {
+                    grip.group_hover(id, move |style| style.bg(ring))
+                })
+                .group_active(id, move |style| style.bg(foreground)),
+        )
         // Preserve the editor or terminal focus while dragging.
         .capture_any_mouse_down(|event, window, _| {
             if event.button == MouseButton::Left {

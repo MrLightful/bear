@@ -681,21 +681,25 @@ impl Desktop {
             .gap_1()
             .border_b_1()
             .border_color(theme.border)
-            .child(tab_surface(chat_active, cx).child(control!(
-                "Chat tab",
-                Button::new("chat-tab")
-                    .custom(ButtonCustomVariant::new(cx).foreground(if chat_active {
-                        theme.foreground
-                    } else {
-                        theme.muted_foreground
-                    }))
-                    .small()
-                    .h_full()
-                    .px_3()
-                    .icon(Icon::default().path("icons/chat.svg"))
-                    .label("Chat")
-                    .on_click(cx.listener(|view, _, window, cx| view.return_to_chat(window, cx)))
-            )))
+            .child(
+                tab_surface("chat-tab-surface", chat_active, cx).child(control!(
+                    "Chat tab",
+                    Button::new("chat-tab")
+                        .custom(ButtonCustomVariant::new(cx).foreground(if chat_active {
+                            theme.foreground
+                        } else {
+                            theme.muted_foreground
+                        }))
+                        .small()
+                        .h_full()
+                        .px_3()
+                        .icon(Icon::default().path("icons/chat.svg"))
+                        .label("Chat")
+                        .on_click(
+                            cx.listener(|view, _, window, cx| view.return_to_chat(window, cx))
+                        )
+                )),
+            )
             .when_some(
                 documents.filter(|documents| !documents.tabs.is_empty()),
                 |strip, documents| {
@@ -762,15 +766,18 @@ pub(super) fn tab_icon_button(
         )
 }
 
-fn tab_surface(active: bool, cx: &App) -> Div {
+fn tab_surface(id: impl Into<ElementId>, active: bool, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
-    let hover = theme.muted;
+    let hover = theme.secondary_hover;
+    let pressed = theme.secondary_active;
     h_flex()
+        .id(id)
         .h_7()
         .flex_none()
         .rounded(theme.radius)
         .when(active, |tab| tab.bg(theme.accent))
-        .when(!active, |tab| tab.hover(move |style| style.bg(hover)))
+        .hover(move |style| style.bg(hover))
+        .active(move |style| style.bg(pressed))
 }
 
 impl DocumentTab {
@@ -849,8 +856,7 @@ impl DocumentTab {
         } else {
             name.into()
         };
-        tab_surface(active, cx)
-            .id(("document-tab", id))
+        tab_surface(("document-tab", id), active, cx)
             .pr_0p5()
             .child(
                 control!(
@@ -1257,7 +1263,7 @@ impl DocumentTab {
                 } else {
                     IconName::Copy
                 })
-                .tooltip(tooltip)
+                .tooltip(if copied { "Copied" } else { tooltip })
                 .disabled(match self.mode {
                     DocumentMode::Unified | DocumentMode::Patch => self.diff_load.is_some(),
                     DocumentMode::Preview => self.file_load.is_some(),

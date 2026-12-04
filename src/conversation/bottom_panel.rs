@@ -573,7 +573,7 @@ impl Desktop {
             .when(expanded, |contents| {
                 contents.child(control!(
                     "Resize bottom panel",
-                    crate::ui::resize_handle("resize-bottom-panel", window, cx)
+                    crate::ui::resize_handle("resize-bottom-panel", Axis::Vertical, window, cx)
                         .h(px(RESIZE_HANDLE))
                         .w_full()
                         .flex_shrink_0()
@@ -601,8 +601,6 @@ impl Desktop {
                             }
                         }))
                         .occlude()
-                        .rounded_full()
-                        .hover(|style| style.bg(cx.theme().sidebar_accent))
                         .on_drag(ResizeBottomPanel(thread.id.clone()), |_, _, _, cx| cx
                             .new(|_| EmptyView))
                 ))

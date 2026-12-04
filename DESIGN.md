@@ -166,7 +166,7 @@ The launch form and composer column cap at 736 pixels, assistant responses at 70
 
 Conversation navigation, the conversation, workspace tools, side chats, and the bottom dock share the same paper fill and one-pixel outline. The window canvas shows through the gutters. Settings groups, previews, and the composer use the same frame. Internal dividers separate related content within a panel. Standard bordered fields carry the library's small control shadow. Popovers use a stronger shadow to sit above the workspace, and the floating scroll-to-end button uses a small shadow.
 
-The sidebar toggle animates over 180 ms with a cubic ease-out. On macOS it switches immediately when Reduce Motion is enabled. [Workspace](src/conversation.rs) · [Sidebar motion](src/conversation/sidebar.rs)
+The sidebar toggle animates over 180 ms with a cubic ease-out. On macOS it switches immediately when Reduce Motion is enabled. Sidebar icons indicate the available open or close action. Resize gutters use short grips that strengthen on hover and press, with a separate highlight when focused. [Workspace](src/conversation.rs) · [Sidebar motion](src/conversation/sidebar.rs) · [Resize grips](src/ui.rs)
 
 ## Shapes
 
@@ -182,7 +182,8 @@ Buttons, tabs, and settings inputs use an 8-pixel radius. Attachment chips use 5
 | Attachment chips | Small outlined controls pair a file-type icon with a bounded filename. Draft chips let the user remove a file. Sent chips open attachment details. |
 | Settings groups | One border wraps related rows. A leading icon, title, supporting text, and a trailing chevron identify a destination. Dividers follow the interior rows. |
 | Composer | A multiline input sits inside a rounded, bordered panel. Attachments sit between the editor and its controls. Provider and model selection stay at the lower left, with attachment and send actions at the right. |
-| Transcript | Outgoing messages use a tinted bubble. Assistant replies use the workspace surface and render as Markdown. Expandable activity sits alongside the conversation flow, and command output uses a scrollable monospace panel. |
+| Document tabs | A muted fill marks the active tab. Hover and press use stronger fills within the same footprint. Copy shows a checkmark and a “Copied” tooltip. |
+| Transcript | Outgoing messages use a tinted bubble. Assistant replies use the workspace surface and render as Markdown. Hover or keyboard focus reveals message metadata and the copy action. Copy confirmation stays visible briefly after the pointer moves away. Expandable activity sits alongside the conversation flow, and command output uses a scrollable monospace panel. |
 
 ## Do's and Don'ts
 

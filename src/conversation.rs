@@ -1930,7 +1930,11 @@ impl Desktop {
             Button::new("toggle-navigation")
                 .ghost()
                 .small()
-                .icon(IconName::PanelLeft)
+                .icon(if open {
+                    IconName::PanelLeftClose
+                } else {
+                    IconName::PanelLeftOpen
+                })
                 .selected(open)
                 .tooltip_with_action(action, &crate::ToggleConversations, None)
                 .on_click(cx.listener(|view, _, window, cx| view.toggle_navigation(window, cx)))
@@ -1996,7 +2000,11 @@ impl Desktop {
                         Button::new("toggle-right-sidebar")
                             .ghost()
                             .small()
-                            .icon(IconName::PanelRight)
+                            .icon(if right_open {
+                                IconName::PanelRightClose
+                            } else {
+                                IconName::PanelRightOpen
+                            })
                             .selected(right_open)
                             .tooltip_with_action(action, &crate::ToggleWorkspaceSidebar, None)
                             .on_click(cx.listener(|view, _, window, cx| {
