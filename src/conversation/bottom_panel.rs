@@ -3,7 +3,7 @@ use crate::ui::{keyboard_scroll_area, section_title};
 use huggler::{Change, NativeChild, NativeThreadId, RunStatus};
 
 const HEADER_HEIGHT: f32 = 36.;
-const COLLAPSED_HEIGHT: f32 = HEADER_HEIGHT + 1.;
+const COLLAPSED_HEIGHT: f32 = HEADER_HEIGHT + 2.;
 const RESIZE_HANDLE: f32 = 5.;
 const DEFAULT_HEIGHT: f32 = 252.;
 const MIN_HEIGHT: f32 = 132.;
@@ -315,8 +315,7 @@ impl Desktop {
                         .w(list_width)
                         .flex_shrink_0()
                         .border_r_1()
-                        .border_color(cx.theme().sidebar_border)
-                        .bg(cx.theme().sidebar),
+                        .border_color(cx.theme().border),
                 )
             })
             .child(
@@ -568,14 +567,13 @@ impl Desktop {
         let contents = v_flex()
             .track_focus(&panel.focus)
             .w_full()
-            .h(px(if expanded { height } else { COLLAPSED_HEIGHT }))
+            .h(px(if expanded { height - 2. } else { HEADER_HEIGHT }))
             .flex_shrink_0()
             .overflow_hidden()
-            .bg(cx.theme().sidebar)
-            .child(if expanded {
-                control!(
+            .when(expanded, |contents| {
+                contents.child(control!(
                     "Resize bottom panel",
-                    crate::ui::resize_handle("resize-bottom-panel", window, cx)
+                    crate::ui::resize_handle("resize-bottom-panel", Axis::Vertical, window, cx)
                         .h(px(RESIZE_HANDLE))
                         .w_full()
                         .flex_shrink_0()
@@ -603,14 +601,9 @@ impl Desktop {
                             }
                         }))
                         .occlude()
-                        .border_t_1()
-                        .border_color(cx.theme().sidebar_border)
-                        .hover(|style| style.bg(cx.theme().sidebar_accent))
                         .on_drag(ResizeBottomPanel(thread.id.clone()), |_, _, _, cx| cx
                             .new(|_| EmptyView))
-                )
-            } else {
-                div().h_px().w_full().bg(cx.theme().sidebar_border)
+                ))
             })
             .child(header)
             .when(expanded, |contents| {
@@ -634,15 +627,13 @@ impl Desktop {
                         .overflow_hidden()
                         .border_t_1()
                         .border_color(cx.theme().sidebar_border)
-                        .bg(cx.theme().background)
                         .child(body),
                 )
             });
-        v_flex()
+        panel_frame(v_flex(), cx)
             .w_full()
             .h(px(panel.height(fraction, window)))
             .flex_shrink_0()
-            .overflow_hidden()
             .child(contents)
             .on_drag_move(cx.listener(
                 move |view, event: &DragMoveEvent<ResizeBottomPanel>, window, cx| {

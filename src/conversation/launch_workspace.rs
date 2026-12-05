@@ -130,7 +130,6 @@ pub(super) fn remove_thread_metadata(state: &Path, thread: &ThreadId) -> std::io
 }
 
 pub(super) fn worktree_setup(current: WorktreeStage, title: Option<&str>, cx: &App) -> Div {
-    let theme = cx.theme();
     let heading = if current == WorktreeStage::Ready {
         "Worktree ready"
     } else {
@@ -141,14 +140,11 @@ pub(super) fn worktree_setup(current: WorktreeStage, title: Option<&str>, cx: &A
         (WorktreeStage::Checkout, "Check out repository files"),
         (WorktreeStage::OpenConversation, "Open conversation"),
     ];
-    v_flex()
+    panel_frame(v_flex(), cx)
         .w_full()
         .max_w(px(420.))
         .gap_2()
         .p_3()
-        .rounded_lg()
-        .border_1()
-        .border_color(theme.border)
         .child(control!(heading, crate::ui::section_title(heading)))
         .when_some(title, |card, title| {
             card.child(hint(title.to_owned(), cx).truncate())

@@ -735,14 +735,11 @@ impl Desktop {
             }
         };
         Some(
-            div()
+            panel_frame(div(), cx)
                 .mt_1()
                 .w_full()
                 .min_w_0()
                 .p_3()
-                .rounded_lg()
-                .border_1()
-                .border_color(cx.theme().border)
                 .child(panel),
         )
     }

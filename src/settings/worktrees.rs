@@ -305,17 +305,11 @@ impl Settings {
                     })
                     .when(!rows.is_empty(), |list| {
                         list.child(
-                            v_flex()
-                                .rounded_lg()
-                                .overflow_hidden()
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .bg(cx.theme().sidebar)
-                                .children(
-                                    rows.iter()
-                                        .enumerate()
-                                        .map(|(index, row)| self.worktree_row(index, row, cx)),
-                                ),
+                            settings_group(cx).children(
+                                rows.iter()
+                                    .enumerate()
+                                    .map(|(index, row)| self.worktree_row(index, row, cx)),
+                            ),
                         )
                     })
                     .when_some(self.worktrees.error.clone(), |list, error| {

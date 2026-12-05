@@ -66,8 +66,7 @@ impl TerminalPane {
             .h_full()
             .flex_shrink_0()
             .border_l_1()
-            .border_color(cx.theme().sidebar_border)
-            .bg(cx.theme().sidebar)
+            .border_color(cx.theme().border)
             .p_1()
             .child(
                 v_flex()
@@ -229,7 +228,15 @@ impl Desktop {
             .size_full()
             .min_h_0()
             .overflow_hidden()
-            .child(contents.h_full().flex_1().min_w_0().overflow_hidden())
+            .child(
+                contents
+                    .h_full()
+                    .flex_1()
+                    .min_w_0()
+                    .pl_1()
+                    .pb_1()
+                    .overflow_hidden(),
+            )
             .child(pane.instance_sidebar(thread, f32::from(width), cx))
     }
 }

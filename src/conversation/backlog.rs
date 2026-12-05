@@ -634,11 +634,7 @@ impl Desktop {
                                 page.child(conversation_error_response(error, cx))
                             })
                             .child(
-                                v_flex()
-                                    .rounded_lg()
-                                    .border_1()
-                                    .border_color(cx.theme().border)
-                                    .bg(cx.theme().muted.opacity(0.25))
+                                panel_frame(v_flex(), cx)
                                     .when(count == 0, |list| list.child(self.empty_backlog(cx)))
                                     .children(entries.enumerate().map(|(index, (id, draft))| {
                                         self.backlog_row(*id, draft, cx).when(index > 0, |row| {

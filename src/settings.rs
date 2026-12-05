@@ -20,7 +20,9 @@ pub(crate) use setup::default_executable;
 
 use crate::conversation::ProviderCatalog;
 use crate::paths::StoragePaths;
-use crate::ui::{choice, heading, hint, keyboard_scroll_area, label, pick_paths, section_title};
+use crate::ui::{
+    choice, heading, hint, keyboard_scroll_area, label, panel_frame, pick_paths, section_title,
+};
 use advanced::{RuntimeFields, RuntimePreferences};
 use anyhow::{Context as _, Result, ensure};
 pub(crate) use general::{FollowUp, SendShortcut};
@@ -596,12 +598,7 @@ fn validate_program(path: &Path) -> Result<()> {
 }
 
 fn settings_group(cx: &App) -> Div {
-    v_flex()
-        .min_w_0()
-        .rounded_lg()
-        .border_1()
-        .border_color(cx.theme().border)
-        .bg(cx.theme().sidebar)
+    panel_frame(v_flex(), cx).min_w_0()
 }
 
 fn destination_row(id: impl Into<ElementId>) -> Button {

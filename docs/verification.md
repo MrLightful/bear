@@ -70,6 +70,19 @@ and supply a visible control as the readiness check. Pass `component=` with an
 observed control name to save just its bounds. Register a new control with
 `control!` or use `observe_bounds` for custom-painted components. See [the screenshot suite](../scripts/check-desktop-screenshots.py).
 
+### Refresh the README screenshot
+
+Run the capture script with a qualification build and Screen Recording access.
+It opens an isolated demo workspace and writes `docs/images/bear-desktop.png`.
+
+```sh
+python3 scripts/capture-readme-screenshot.py target/desktop/debug/bear
+```
+
+Pass `--output` to save a preview elsewhere or `--check-only` to verify the
+conversation statuses, Changes panel, queued messages, and scroll position without
+capturing an image.
+
 ### Run provider and installation checks
 
 The peer and recorded permission checks build and install their own temporary qualification bundles. Set up the release prerequisites below before running them.

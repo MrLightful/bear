@@ -109,7 +109,6 @@ impl Desktop {
                 .h_full()
                 .flex_shrink_0()
                 .p_2()
-                .bg(cx.theme().sidebar)
                 .border_r_1()
                 .border_color(cx.theme().border)
                 .child(control!(

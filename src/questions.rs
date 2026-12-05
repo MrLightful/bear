@@ -184,13 +184,10 @@ impl Questions {
 
 impl Render for Questions {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
+        crate::ui::panel_frame(v_flex(), cx)
             .gap_2()
             .px_3()
             .py_2()
-            .border_1()
-            .rounded_lg()
-            .border_color(cx.theme().border)
             .children(
                 self.request
                     .questions

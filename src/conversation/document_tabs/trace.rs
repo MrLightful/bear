@@ -462,13 +462,7 @@ fn trace_section(
         )
         .child(control!(
             format!("Trace {label}/{}", &text[..text.floor_char_boundary(1024)]),
-            div()
-                .rounded_md()
-                .overflow_hidden()
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.sidebar)
-                .child(body)
+            panel_frame(div(), cx).child(body)
         ))
 }
 
