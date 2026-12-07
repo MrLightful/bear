@@ -236,18 +236,19 @@ impl Desktop {
             .as_ref()
             .is_some_and(|current| self.project_is_archived(&current.id, cx))
         {
-            self.clear_project_conversation();
+            self.clear_project_conversation(cx);
         }
         cx.notify();
     }
 
-    fn clear_project_conversation(&mut self) {
+    fn clear_project_conversation(&mut self, cx: &mut App) {
         self.subscription = None;
         self.background_updates = None;
         self.side_chat_updates = None;
         self.command_log = None;
         self.pull_request_watch = None;
         self.pull_request = None;
+        self.evict_current_workspace_media(cx);
         self.current = None;
         let _ = fs::remove_file(&self.selection_file);
     }
@@ -356,14 +357,16 @@ impl Desktop {
                     blocked.push(thread);
                     continue;
                 }
-                self.workspaces.remove(thread_id);
+                if let Some(mut workspace) = self.workspaces.remove(thread_id) {
+                    workspace.documents.evict_media_previews(cx);
+                }
                 self.threads.retain(|thread| thread.id != *thread_id);
                 if self
                     .current
                     .as_ref()
                     .is_some_and(|current| current.id == *thread_id)
                 {
-                    self.clear_project_conversation();
+                    self.clear_project_conversation(cx);
                 }
                 self.stash.set(thread_id, false)?;
                 archive::remove_thread_metadata(&state, thread_id)?;
