@@ -60,6 +60,29 @@ def check_turn_rail(executable, checkout, env):
     ], env)
 
 
+def check_virtual_sidebar(executable, checkout, env):
+    state = checkout / "virtual-sidebar-state"
+    name = "Sidebar fixture"
+    run_window(executable, state, launch_thread(checkout, name, current=True), env)
+    with sqlite3.connect(state / "huggler.sqlite3") as db:
+        db.executemany("""
+            INSERT INTO thread(id,project,name,provider,provider_instance,worktree_path)
+            SELECT ?,project,?,provider,provider_instance,worktree_path FROM thread WHERE name=?
+        """, [(f"sidebar-{i}", f"Conversation {i:03d}", name) for i in range(120)])
+
+    header = "section/Ready/121"
+    last = "thread/Conversation 000"
+    run_window(executable, state, [
+        {"resize": [1100, 760]}, {"see": header}, {"absent": last},
+        {"click": header}, {"see": "section/Archived/0"},
+        {"click": header}, {"absent": last},
+        # Focus the viewport through the gap between the header and first row.
+        {"click_from_bottom_right": [header, [40, -2]]},
+        {"key": "end"}, {"see": last}, {"see": "section/Archived/0"},
+        {"key": "home"}, {"see": header}, {"absent": last},
+    ], env)
+
+
 def check_stash(executable, checkout, env):
     state = checkout / "stash-state"
     title = "Set aside for later"
@@ -120,6 +143,7 @@ def main():
         checkout = Path(tmp)
         subprocess.run(["git", "init", "-q", tmp], check=True)
         check_stash(executable, checkout, os.environ)
+        check_virtual_sidebar(executable, checkout, os.environ)
         check_turn_rail(executable, checkout, os.environ)
         check_side_chat(executable, checkout, os.environ)
         state = checkout / "state"

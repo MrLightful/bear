@@ -53,6 +53,12 @@ pub(super) fn render(
     let source = SharedString::from(source.to_owned());
     let key = SharedString::from(format!("{id}-mermaid-{}", gpui::hash(&(&source, dark))));
     let preview = window.use_keyed_state(key, cx, |_, cx| {
+        cx.on_release(|preview: &mut Preview, cx| {
+            if let Some(Ok(image)) = preview.diagram.take() {
+                cx.drop_image(image, None);
+            }
+        })
+        .detach();
         let source = source.clone();
         let scroll = scroll.clone();
         let task = cx

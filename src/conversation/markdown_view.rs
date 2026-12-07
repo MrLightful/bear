@@ -30,7 +30,23 @@ pub(crate) fn prose(
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
-    let mut markdown = Markdown::parse(source.to_owned());
+    // A keyed entry follows the rendered response. Leave large messages
+    // uncached so expanding one cannot retain a second large parse tree.
+    const MAX_CACHED_SOURCE_BYTES: usize = 16 * 1024;
+    let markdown = if source.len() <= MAX_CACHED_SOURCE_BYTES {
+        let parsed =
+            window.use_keyed_state(SharedString::from(format!("prose/{id}")), cx, |_, _| {
+                Arc::new(Markdown::parse(source.to_owned()))
+            });
+        if parsed.read(cx).source != source {
+            parsed.update(cx, |parsed, _| {
+                *parsed = Arc::new(Markdown::parse(source.to_owned()));
+            });
+        }
+        parsed.read(cx).clone()
+    } else {
+        Arc::new(Markdown::parse(source.to_owned()))
+    };
     if (source.contains('#') || source.contains("https://github.com/"))
         && let Some(checkout) = &response.pull_requests
         && let Some(root) = &markdown.root
@@ -43,7 +59,14 @@ pub(crate) fn prose(
             cx,
         )
     {
-        markdown = Markdown::parse(linked);
+        return Markdown::parse(linked).render_blocks(
+            id,
+            source,
+            Some(&response),
+            None,
+            window,
+            cx,
+        );
     }
     markdown.render_blocks(id, source, Some(&response), None, window, cx)
 }
