@@ -58,6 +58,18 @@ const CUSTOM_ASSETS: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/pull-request.svg"),
     ),
     (
+        "icons/pull-request-closed.svg",
+        include_bytes!("../assets/icons/pull-request-closed.svg"),
+    ),
+    (
+        "icons/pull-request-draft.svg",
+        include_bytes!("../assets/icons/pull-request-draft.svg"),
+    ),
+    (
+        "icons/pull-request-merged.svg",
+        include_bytes!("../assets/icons/pull-request-merged.svg"),
+    ),
+    (
         "icons/trash.svg",
         include_bytes!("../assets/icons/trash.svg"),
     ),
