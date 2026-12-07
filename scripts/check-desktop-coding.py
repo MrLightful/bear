@@ -48,6 +48,37 @@ def check_shortcuts(binary):
     print("Native shortcuts toggle sidebars, cycle tabs, jump to Chat, and stop the current thread")
 
 
+def check_workspace_preview_reload(binary):
+    with tempfile.TemporaryDirectory(prefix="bear workspace preview ") as tmp:
+        root = Path(tmp)
+        checkout = root / "checkout"
+        subprocess.run(["git", "init", "-q", checkout], check=True)
+        fixtures = ROOT / "tests/fixtures/attachments"
+        for name in ("report.pdf", "diagram.png"):
+            (checkout / name).write_bytes((fixtures / name).read_bytes())
+        (checkout / "notes.txt").write_text("Original text")
+        run_window(binary, root / "state", [
+            *launch_thread(checkout, "Preview workspace", current=True),
+            {"resize": [1440, 820]}, {"click": "All files tab"},
+            {"click": "Workspace file/notes.txt"}, {"click": "Keep open File tab/notes.txt"},
+            {"click": "Document mode/Raw"}, {"click": "Raw editor"}, {"key": "cmd-a"},
+            {"type": "Unsaved editor draft"},
+            {"click": "Workspace file/report.pdf"}, {"see": "PDF page/1"},
+            {"click": "Keep open File tab/report.pdf"},
+            {"click": "Workspace file/diagram.png"}, {"see": "Rendered image"},
+            {"click": "Chat tab"}, {"click": "Message"}, {"type": "Unsent conversation draft"},
+            *launch_thread(checkout, "Other workspace", current=True),
+            {"click": "thread/Preview workspace"}, {"click": "Message"},
+            {"key": "cmd-a"}, {"key": "cmd-c"}, {"clipboard_text": "Unsent conversation draft"},
+            {"click": "File tab/report.pdf"}, {"see": "PDF page/1"},
+            {"click": "File tab/diagram.png"}, {"see": "Rendered image"},
+            {"click": "File tab/notes.txt"}, {"see": "Raw editor"},
+            {"click": "Copy document"},
+            {"clipboard_text": "Unsaved editor draft"},
+            {"key": "cmd-w"}, {"click": "Discard document edits"},
+        ], isolated_env(root))
+
+
 def check(binary):
     with tempfile.TemporaryDirectory(prefix="huggler desktop coding ") as tmp:
         root = Path(tmp)
@@ -664,6 +695,7 @@ def check_background_agents(binary, screenshot=None):
 if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve()
     check_shortcuts(binary)
+    check_workspace_preview_reload(binary)
     check(binary)
     check_editor_reload(binary)
     check_transcript(binary)

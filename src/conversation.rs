@@ -812,6 +812,14 @@ impl Desktop {
         false
     }
 
+    fn evict_current_workspace_media(&mut self, cx: &mut App) {
+        if let Some(current) = &self.current
+            && let Some(workspace) = self.workspaces.get_mut(&current.id)
+        {
+            workspace.documents.evict_media_previews(cx);
+        }
+    }
+
     fn select(
         &mut self,
         id: ThreadId,
@@ -845,6 +853,7 @@ impl Desktop {
             None,
             cx,
         )?;
+        self.evict_current_workspace_media(cx);
         let mut cursor = snapshot.history.sequence;
         self.file_preview = None;
         self.command_log = None;
@@ -1274,6 +1283,7 @@ impl Desktop {
         self.background_updates = None;
         self.side_chat_updates = None;
         self.command_log = None;
+        self.evict_current_workspace_media(cx);
         self.current = None;
         self.pull_request_watch = None;
         self.pull_request = None;

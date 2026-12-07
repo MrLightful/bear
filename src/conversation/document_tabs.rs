@@ -136,6 +136,21 @@ impl DocumentTabs {
         self.active = None;
     }
 
+    pub(super) fn evict_media_previews(&mut self, cx: &mut App) {
+        for tab in &mut self.tabs {
+            // Cancel delivery of a pending preview on workspace exit.
+            tab.file_load = None;
+            if tab
+                .file_preview
+                .as_ref()
+                .and_then(|result| result.as_ref().ok())
+                .is_some_and(Preview::is_media)
+            {
+                tab.clear_file_preview(cx);
+            }
+        }
+    }
+
     pub(super) fn active(&self) -> Option<&DocumentTab> {
         self.active.and_then(|index| self.tabs.get(index))
     }
@@ -241,6 +256,15 @@ enum Preview {
 }
 
 impl Preview {
+    fn is_media(&self) -> bool {
+        match self {
+            Self::Image { .. } => true,
+            #[cfg(target_os = "macos")]
+            Self::Pdf { .. } => true,
+            Self::Text { .. } | Self::Notice(_) => false,
+        }
+    }
+
     fn text(bytes: Vec<u8>, diff: Option<&Path>, markdown: bool) -> Self {
         let truncated = bytes.len() > TEXT_LIMIT;
         let bytes = &bytes[..bytes.len().min(TEXT_LIMIT)];
@@ -398,7 +422,7 @@ impl Desktop {
             .unwrap_or_else(|| tabs.tabs[index].focus.clone())
             .focus(window);
         self.close_workspace_overlay(window);
-        self.open_active_editor(window, cx);
+        self.load_active_document(window, cx);
         cx.notify();
     }
 
@@ -478,8 +502,9 @@ impl Desktop {
                 };
                 tabs.next_id += 1;
                 if preview && let Some(index) = tabs.tabs.iter().position(|tab| tab.preview) {
-                    let replaced = std::mem::replace(&mut tabs.tabs[index], tab);
+                    let mut replaced = std::mem::replace(&mut tabs.tabs[index], tab);
                     tabs.remove_unused_editor(&replaced);
+                    replaced.clear_file_preview(cx);
                     index
                 } else {
                     let index = tabs.tabs.len();
@@ -528,15 +553,29 @@ impl Desktop {
         }
     }
 
-    fn open_active_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn load_active_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(thread) = self.current.as_ref().map(|current| current.id.clone()) else {
             return;
         };
-        if let Some(tab) = self.workspaces[&thread].documents.active()
-            && tab.mode == DocumentMode::Raw
-            && let Some(path) = tab.document.path()
-        {
-            self.load_raw_editor(&thread, path.into(), false, window, cx);
+        let workspace = self
+            .workspaces
+            .get_mut(&thread)
+            .expect("selected workspace");
+        let Some(tab) = workspace
+            .documents
+            .active
+            .and_then(|index| workspace.documents.tabs.get_mut(index))
+        else {
+            return;
+        };
+        match tab.mode {
+            DocumentMode::Preview => tab.load_file_preview(&thread, &workspace.root, cx),
+            DocumentMode::Raw => {
+                if let Some(path) = tab.document.path().map(Arc::from) {
+                    self.load_raw_editor(&thread, path, false, window, cx);
+                }
+            }
+            DocumentMode::Unified | DocumentMode::Patch => {}
         }
     }
 
@@ -639,8 +678,9 @@ impl Desktop {
         let Some(index) = tabs.index_of(id) else {
             return;
         };
-        let tab = tabs.tabs.remove(index);
+        let mut tab = tabs.tabs.remove(index);
         tabs.remove_unused_editor(&tab);
+        tab.clear_file_preview(cx);
         match tabs.active {
             Some(active) if active == index && index > 0 => tabs.select(index - 1),
             Some(active) if active == index => return self.return_to_chat(window, cx),
@@ -648,7 +688,7 @@ impl Desktop {
             None => {}
         }
         self.focus_workspace(window, cx);
-        self.open_active_editor(window, cx);
+        self.load_active_document(window, cx);
         cx.notify();
     }
 
@@ -909,7 +949,7 @@ impl DocumentTab {
                                     if !event.is_keyboard() {
                                         view.focus_workspace(window, cx);
                                     }
-                                    view.open_active_editor(window, cx);
+                                    view.load_active_document(window, cx);
                                     cx.notify();
                                 }
                             }
@@ -947,9 +987,25 @@ impl DocumentTab {
             )
     }
 
+    fn clear_file_preview(&mut self, cx: &mut App) {
+        match self.file_preview.take() {
+            // Run after the current window returns to the app so its atlas is included.
+            Some(Ok(Preview::Image { thumbnail, .. })) => {
+                cx.defer(move |cx| cx.drop_image(thumbnail, None));
+            }
+            #[cfg(target_os = "macos")]
+            Some(Ok(Preview::Pdf { pages, .. })) => cx.defer(move |cx| {
+                for image in pages.into_iter().flatten() {
+                    cx.drop_image(image, None);
+                }
+            }),
+            _ => {}
+        }
+    }
+
     fn load(&mut self, thread: &ThreadId, root: &Path, refresh: bool, cx: &mut Context<Desktop>) {
         self.copied_at = None;
-        self.file_preview = None;
+        self.clear_file_preview(cx);
         self.file_load = None;
         if self.mode == DocumentMode::Preview {
             self.load_file_preview(thread, root, cx);
@@ -990,12 +1046,19 @@ impl DocumentTab {
         self.file_load = Some(cx.spawn(async move |view, cx| {
             let result = job.await;
             let _ = view.update(cx, |view, cx| {
+                let current = view
+                    .current
+                    .as_ref()
+                    .is_some_and(|current| current.id == thread);
                 if let Some(tab) = view.workspaces.get_mut(&thread).and_then(|workspace| {
                     workspace.documents.tabs.iter_mut().find(|tab| tab.id == id)
                 }) {
-                    tab.file_preview = Some(result);
                     tab.file_load = None;
-                    cx.notify();
+                    // A Git refresh may load a preview after the user leaves this workspace.
+                    if current || !result.as_ref().is_ok_and(Preview::is_media) {
+                        tab.file_preview = Some(result);
+                        cx.notify();
+                    }
                 }
             });
         }));
@@ -1315,11 +1378,8 @@ impl DocumentTab {
                                     {
                                         tab.mode = mode;
                                         tab.copied_at = None;
-                                        if mode == DocumentMode::Preview {
-                                            tab.load_file_preview(&thread.id, &workspace.root, cx);
-                                        }
                                         desktop.focus_workspace(window, cx);
-                                        desktop.open_active_editor(window, cx);
+                                        desktop.load_active_document(window, cx);
                                         cx.notify();
                                     }
                                 }))

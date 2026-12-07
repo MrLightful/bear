@@ -1,6 +1,6 @@
 use super::{InlineImage, ResponseRenderContext, checkout_relative};
 use crate::conversation::{
-    attachments::{bounded_image_preview, image_preview},
+    attachments::bounded_image_preview,
     document_tabs::{Document, open_workspace_file},
     history_at_bottom, pull_requests,
     transcript::transcript_muted,
@@ -13,7 +13,7 @@ use percent_encoding::percent_decode_str;
 use std::{
     io::Read,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, LazyLock},
     time::Duration,
 };
 use url::Url;
@@ -98,27 +98,35 @@ pub(in crate::conversation) async fn load_github_avatar(value: String) -> Option
     {
         return None;
     }
-    let bytes = download_with_redirects(&url, reqwest::redirect::Policy::none())
+    static AVATAR_CLIENT: LazyLock<reqwest::Result<reqwest::Client>> =
+        LazyLock::new(|| image_client(reqwest::redirect::Policy::none()));
+    let bytes = download_with_client(&url, AVATAR_CLIENT.as_ref().ok()?)
         .await
         .ok()?;
-    tokio::task::spawn_blocking(move || image_preview(&bytes, false))
+    // The tooltip displays a 16-point avatar. Keep enough pixels for HiDPI.
+    tokio::task::spawn_blocking(move || bounded_image_preview(&bytes, false, (48, 48)))
         .await
         .ok()
         .flatten()
 }
 
 async fn download(url: &Url) -> Result<Vec<u8>> {
-    download_with_redirects(url, reqwest::redirect::Policy::default()).await
+    static CLIENT: LazyLock<reqwest::Result<reqwest::Client>> =
+        LazyLock::new(|| image_client(reqwest::redirect::Policy::default()));
+    let client = CLIENT
+        .as_ref()
+        .map_err(|error| anyhow::anyhow!("Image HTTP client: {error}"))?;
+    download_with_client(url, client).await
 }
 
-async fn download_with_redirects(
-    url: &Url,
-    redirect: reqwest::redirect::Policy,
-) -> Result<Vec<u8>> {
-    let client = reqwest::Client::builder()
+fn image_client(redirect: reqwest::redirect::Policy) -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
         .redirect(redirect)
         .timeout(Duration::from_secs(15))
-        .build()?;
+        .build()
+}
+
+async fn download_with_client(url: &Url, client: &reqwest::Client) -> Result<Vec<u8>> {
     let mut response = client.get(url.clone()).send().await?.error_for_status()?;
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await? {
@@ -186,6 +194,12 @@ pub(super) fn render(
     };
     let key = SharedString::from(format!("response-image-{scope}-{}", gpui::hash(&source)));
     let preview = window.use_keyed_state(key, cx, |_, cx| {
+        cx.on_release(|preview, cx| {
+            if let Preview::Ready(image) = preview {
+                cx.drop_image(image.clone(), None);
+            }
+        })
+        .detach();
         if matches!(source.as_ref(), Source::Web(_)) {
             Preview::Pending
         } else {

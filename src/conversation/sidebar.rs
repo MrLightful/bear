@@ -270,6 +270,18 @@ fn activity(thread: &ConversationSummary, stashed: bool) -> (Section, &'static s
     }
 }
 
+// Short sidebars use flex layout to pin the lower groups to the bottom.
+const VIRTUAL_SIDEBAR_THRESHOLD: usize = 64;
+
+#[derive(Clone, Copy)]
+enum SidebarRow {
+    Section(Section, usize, bool),
+    Thread(usize, Section, &'static str, bool, bool),
+    Spacer,
+    SectionGap,
+    Archive(usize),
+}
+
 impl Desktop {
     pub(super) fn conversation_sidebar(
         &self,
@@ -277,16 +289,6 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let scroll = window
-            .use_keyed_state("threads-scroll", cx, |_, _| ScrollHandle::new())
-            .read(cx)
-            .clone();
-        let mut list = crate::ui::keyboard_scroll_area("threads", &scroll, window, cx)
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll();
         let side_chats_needing_attention: HashSet<_> = self
             .threads
             .iter()
@@ -295,7 +297,7 @@ impl Desktop {
             .collect();
         let mut archived_count = 0;
         let mut grouped: HashMap<Section, Vec<_>> = HashMap::new();
-        for thread in &self.threads {
+        for (index, thread) in self.threads.iter().enumerate() {
             if side_chat::is_side_chat(&thread.id) || self.project_is_archived(&thread.id, cx) {
                 continue;
             }
@@ -319,8 +321,13 @@ impl Desktop {
             grouped
                 .entry(section)
                 .or_default()
-                .push((thread, status, stashed, side_attention));
+                .push((index, status, stashed, side_attention));
         }
+        let selected = self
+            .current
+            .as_ref()
+            .filter(|_| self.local_workspace_visible());
+        let mut sidebar_rows = Vec::new();
         for section in [
             Section::Attention,
             Section::Ready,
@@ -329,124 +336,239 @@ impl Desktop {
         ] {
             // Keep the space above the lower groups even when Working is empty.
             if section == Section::Working {
-                list = list.child(div().flex_grow());
+                sidebar_rows.push(SidebarRow::Spacer);
             }
             let Some(rows) = grouped.remove(&section) else {
                 continue;
             };
 
-            let title = section.label();
-            let count = rows.len();
-            let selected = self
-                .current
-                .as_ref()
-                .filter(|_| self.local_workspace_visible())
-                .map(|t| &t.id);
-            // Before the user toggles a lower group, keep just the open thread visible.
             let expanded = self.expanded_sections.get(&section).copied();
-            let visible = |thread: &ConversationSummary| {
+            let visible = |index: usize| {
                 expanded.unwrap_or(
                     matches!(section, Section::Attention | Section::Ready)
-                        || Some(&thread.id) == selected,
+                        || selected.is_some_and(|thread| thread.id == self.threads[index].id),
                 )
             };
-            let fully_expanded = rows.iter().all(|(thread, _, _, _)| visible(thread));
-            let header = Button::new(SharedString::from(format!("toggle-{title}")))
-                .w_full()
-                .small()
-                .compact()
-                .ghost()
-                .justify_start()
-                .child(
-                    h_flex()
-                        // Fit inside the sidebar padding, border, and compact button padding.
-                        .w(px(width - 37.))
-                        .gap_1p5()
-                        .child(section.icon(cx))
-                        .child(
-                            div().min_w_0().flex_1().overflow_hidden().child(
-                                div()
-                                    .w_full()
-                                    .truncate()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(format!("{title} ({count})")),
-                            ),
-                        )
-                        .child(
-                            Icon::new(if fully_expanded {
-                                IconName::ChevronDown
-                            } else {
-                                IconName::ChevronRight
-                            })
-                            .xsmall()
-                            .text_color(cx.theme().muted_foreground),
-                        ),
-                )
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.expanded_sections.insert(section, !fully_expanded);
-                    cx.notify();
-                }));
-            let group = v_flex()
-                .flex_shrink_0()
-                .pb_3()
-                .gap_1()
-                .child(control!(format!("section/{title}/{count}"), header))
-                .children(
-                    rows.into_iter()
-                        .filter(|(thread, _, _, _)| visible(thread))
-                        .map(|(thread, status, stashed, side_attention)| {
-                            self.sidebar_row(
-                                thread,
-                                (section, status),
-                                stashed,
-                                side_attention,
-                                width,
-                                cx,
-                            )
-                        }),
-                );
-            list = list.child(group);
+            let fully_expanded = rows.iter().all(|(index, _, _, _)| visible(*index));
+            sidebar_rows.push(SidebarRow::Section(section, rows.len(), fully_expanded));
+            sidebar_rows.extend(rows.into_iter().filter_map(
+                |(index, status, stashed, attention)| {
+                    visible(index).then_some(SidebarRow::Thread(
+                        index, section, status, stashed, attention,
+                    ))
+                },
+            ));
+            sidebar_rows.push(SidebarRow::SectionGap);
         }
-        let count = archive_count_label(archived_count);
-        list.child(
-            control!(
-                format!("section/Archived/{count}"),
-                Button::new("open-archive")
+        sidebar_rows.push(SidebarRow::Archive(archived_count));
+        if sidebar_rows.len() >= VIRTUAL_SIDEBAR_THRESHOLD {
+            return Self::virtual_sidebar(sidebar_rows, width, window, cx);
+        }
+        let scroll = window
+            .use_keyed_state("threads-scroll", cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
+        let mut sidebar = crate::ui::keyboard_scroll_area("threads", &scroll, window, cx)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
+        for row in sidebar_rows {
+            sidebar = sidebar.child(self.render_sidebar_row(row, width, cx));
+        }
+        sidebar
+    }
+
+    fn virtual_sidebar(
+        rows: Vec<SidebarRow>,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        // Only row kinds affect height. Preserve measured heights when titles
+        // or status labels change, and keep the same scroll offset on updates.
+        let layout: Vec<_> = rows
+            .iter()
+            .map(|row| match row {
+                SidebarRow::Section(..) => 0,
+                SidebarRow::Thread(_, Section::Attention, ..) => 1,
+                SidebarRow::Thread(..) => 2,
+                SidebarRow::Spacer => 3,
+                SidebarRow::SectionGap => 4,
+                SidebarRow::Archive(..) => 5,
+            })
+            .collect();
+        let state = window.use_keyed_state("virtual-threads", cx, |_, _| {
+            (
+                gpui::ListState::new(layout.len(), ListAlignment::Top, px(160.)),
+                layout.clone(),
+            )
+        });
+        let list = state.update(cx, |(list, previous), _| {
+            if *previous != layout {
+                let first = previous
+                    .iter()
+                    .zip(&layout)
+                    .take_while(|(old, new)| old == new)
+                    .count();
+                let anchor = list.logical_scroll_top();
+                list.splice(first..previous.len(), layout.len() - first);
+                list.scroll_to(anchor);
+                *previous = layout;
+            }
+            list.clone()
+        });
+        let focus = window
+            .use_keyed_state("threads", cx, |_, cx| {
+                cx.focus_handle().tab_index(0).tab_stop(true)
+            })
+            .read(cx)
+            .clone();
+        let desktop = cx.weak_entity();
+        let keys = list.clone();
+        let ring = cx.theme().ring;
+        div()
+            .id("virtual-threads")
+            .track_focus(&focus)
+            .border_1()
+            .border_color(transparent_black())
+            .focus(move |style| style.border_color(ring))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .on_key_down(move |event, window, cx| {
+                if !focus.is_focused(window) || event.keystroke.modifiers.modified() {
+                    return;
+                }
+                let page = keys.viewport_bounds().size.height;
+                match event.keystroke.key.as_str() {
+                    "up" => keys.scroll_by(px(-32.)),
+                    "down" => keys.scroll_by(px(32.)),
+                    "pageup" => keys.scroll_by(-page),
+                    "pagedown" => keys.scroll_by(page),
+                    "home" => keys.scroll_to(ListOffset {
+                        item_ix: 0,
+                        offset_in_item: px(0.),
+                    }),
+                    "end" => keys.scroll_to(ListOffset {
+                        item_ix: keys.item_count(),
+                        offset_in_item: px(0.),
+                    }),
+                    _ => return,
+                }
+                window.refresh();
+                cx.stop_propagation();
+            })
+            .child(
+                gpui::list(list, move |index, _, cx| {
+                    desktop
+                        .update(cx, |view, cx| {
+                            view.render_sidebar_row(rows[index], width, cx)
+                                .into_any_element()
+                        })
+                        .unwrap_or_else(|_| div().into_any_element())
+                })
+                .size_full(),
+            )
+    }
+
+    fn render_sidebar_row(&self, row: SidebarRow, width: f32, cx: &Context<Self>) -> Div {
+        match row {
+            SidebarRow::Spacer => div().flex_grow(),
+            SidebarRow::SectionGap => div().h_3().flex_shrink_0(),
+            SidebarRow::Thread(index, section, status, stashed, attention) => {
+                div().flex_shrink_0().pt_1().child(self.sidebar_row(
+                    &self.threads[index],
+                    (section, status),
+                    stashed,
+                    attention,
+                    width,
+                    cx,
+                ))
+            }
+            SidebarRow::Section(section, count, fully_expanded) => {
+                let title = section.label();
+                let header = Button::new(SharedString::from(format!("toggle-{title}")))
                     .w_full()
                     .small()
                     .compact()
                     .ghost()
                     .justify_start()
-                    .selected(self.show_archive)
                     .child(
                         h_flex()
+                            // Fit inside the sidebar padding, border, and compact button padding.
                             .w(px(width - 37.))
                             .gap_1p5()
-                            .child(Section::Archived.icon(cx))
+                            .child(section.icon(cx))
                             .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(format!("Archived ({count})")),
+                                div().min_w_0().flex_1().overflow_hidden().child(
+                                    div()
+                                        .w_full()
+                                        .truncate()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(format!("{title} ({count})")),
+                                ),
                             )
                             .child(
-                                Icon::new(IconName::ChevronRight)
-                                    .xsmall()
-                                    .text_color(cx.theme().muted_foreground),
+                                Icon::new(if fully_expanded {
+                                    IconName::ChevronDown
+                                } else {
+                                    IconName::ChevronRight
+                                })
+                                .xsmall()
+                                .text_color(cx.theme().muted_foreground),
                             ),
                     )
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.open_archive(window, cx);
-                    })),
-            )
-            .flex_shrink_0(),
-        )
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.expanded_sections.insert(section, !fully_expanded);
+                        cx.notify();
+                    }));
+                div()
+                    .flex_shrink_0()
+                    .child(control!(format!("section/{title}/{count}"), header))
+            }
+            SidebarRow::Archive(count) => {
+                let count = archive_count_label(count);
+                div().flex_shrink_0().child(control!(
+                    format!("section/Archived/{count}"),
+                    Button::new("open-archive")
+                        .w_full()
+                        .small()
+                        .compact()
+                        .ghost()
+                        .justify_start()
+                        .selected(self.show_archive)
+                        .child(
+                            h_flex()
+                                .w(px(width - 37.))
+                                .gap_1p5()
+                                .child(Section::Archived.icon(cx))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(format!("Archived ({count})")),
+                                )
+                                .child(
+                                    Icon::new(IconName::ChevronRight)
+                                        .xsmall()
+                                        .text_color(cx.theme().muted_foreground),
+                                ),
+                        )
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.open_archive(window, cx);
+                        })),
+                ))
+            }
+        }
     }
 
     pub(super) fn load_sidebar_checkouts(&mut self, cx: &mut Context<Self>) {
