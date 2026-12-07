@@ -63,20 +63,6 @@ struct CheckRun {
     conclusion: Option<String>,
 }
 
-impl PullRequest {
-    fn state_label(&self) -> &str {
-        if self.merged_at.is_some() {
-            "Merged"
-        } else if self.state == "closed" {
-            "Closed"
-        } else if self.draft {
-            "Draft"
-        } else {
-            "Open"
-        }
-    }
-}
-
 #[derive(Default)]
 struct RepositoryScope {
     heads: BTreeSet<String>,
@@ -302,12 +288,17 @@ async fn load_pull_requests(
 
 fn pull_request_row(repository: &str, pr: &PullRequest, cx: &App) -> impl IntoElement {
     let (added, removed, _) = crate::changes::change_colors(cx);
-    let state = pr.state_label();
     let muted = cx.theme().muted_foreground;
-    let icon_color = match state {
-        "Open" => added,
-        "Closed" => removed,
-        _ => muted,
+    let (state, icon_path, icon_color) = if pr.merged_at.is_some() {
+        let purple = gpui_component::purple(if cx.theme().is_dark() { 400 } else { 700 });
+        ("Merged", "icons/pull-request-merged.svg", purple)
+    } else {
+        match pr.state.as_str() {
+            "closed" => ("Closed", "icons/pull-request-closed.svg", removed),
+            "open" if pr.draft => ("Draft", "icons/pull-request-draft.svg", muted),
+            "open" => ("Open", "icons/pull-request.svg", added),
+            _ => ("Unknown", "icons/pull-request.svg", muted),
+        }
     };
     let title = format!("#{} {}", pr.number, pr.title);
     let mut tooltip = format!("{title} · {state}");
@@ -377,7 +368,7 @@ fn pull_request_row(repository: &str, pr: &PullRequest, cx: &App) -> impl IntoEl
                 .gap_2()
                 .child(
                     Icon::default()
-                        .path("icons/pull-request.svg")
+                        .path(icon_path)
                         .small()
                         .mt_0p5()
                         .flex_shrink_0()
