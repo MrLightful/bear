@@ -86,6 +86,10 @@ jobs:
           cargo fetch --locked
           cargo build --locked --release --bin bear --target "$BEAR_TARGET" --target-dir target
           python scripts/package-desktop-binary.py "$BEAR_TARGET"
+      - name: Verify the Windows executable and pull-request commands
+        if: runner.os == 'Windows'
+        shell: bash
+        run: python scripts/check-windows-desktop.py "target/$BEAR_TARGET/release/bear.exe"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: bear-${{ matrix.target }}

@@ -677,6 +677,8 @@ pub(crate) fn github_api_origin() -> String {
 pub(crate) async fn github_authorization() -> Result<String> {
     let run = |executable: &Path| {
         let mut command = Command::new(executable);
+        #[cfg(windows)]
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
         command
             .args(["auth", "token", "--hostname", "github.com"])
             .env("GH_PROMPT_DISABLED", "1")

@@ -1,3 +1,5 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 // Only the installed qualification build needs names for the painted controls.
 macro_rules! control {
     ($name:expr, $child:expr $(,)?) => {{
@@ -63,6 +65,14 @@ fn main() -> Result<()> {
     if let Some(mode @ ("--inspect-pull-request" | "--publish-pull-request")) =
         args.next().as_deref().and_then(std::ffi::OsStr::to_str)
     {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+
+            // SAFETY: This runs before startup creates threads or uses standard I/O.
+            // A parent without a console can still supply redirected streams.
+            unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+        }
         let target = args
             .next()
             .and_then(|arg| arg.into_string().ok())

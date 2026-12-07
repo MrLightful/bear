@@ -305,11 +305,24 @@ fn swap_release(_: &Path, _: &Path) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
+fn probe_command(executable: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(executable);
+    #[cfg(windows)]
+    {
+        use async_process::windows::CommandExt as _;
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 pub(super) async fn version(
     instance: &ProviderInstance,
     executor: &BackgroundExecutor,
 ) -> Option<Version> {
-    let mut command = Command::new(&instance.executable);
+    let mut command = probe_command(&instance.executable);
     command.arg("--version").envs(instance.environment());
     let output = race(
         async { command.kill_on_drop(true).output().await.ok() },
@@ -336,7 +349,7 @@ pub(super) enum Account {
 }
 
 fn codex_command(instance: &ProviderInstance) -> Command {
-    let mut command = Command::new(&instance.executable);
+    let mut command = probe_command(&instance.executable);
     command.args(&instance.args).envs(instance.environment());
     if let Some(home) = &instance.home {
         command.env("CODEX_HOME", home);
@@ -365,7 +378,7 @@ fn claude_command(instance: &ProviderInstance) -> Option<Command> {
             .or_else(|| on_path(Path::new("claude")))
             .or_else(|| desktop_path(Path::new("claude")))?
     };
-    let mut command = Command::new(cli);
+    let mut command = probe_command(&cli);
     command.envs(instance.environment());
     if let Some(home) = &instance.home {
         command.env("CLAUDE_CONFIG_DIR", home);
