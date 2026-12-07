@@ -106,6 +106,13 @@ struct WorkingTree {
 
 fn checkout_command(root: &Path) -> Command {
     let mut cmd = Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
     cmd.current_dir(root)
         .env_remove("GIT_DIR")
         .env_remove("GIT_COMMON_DIR")

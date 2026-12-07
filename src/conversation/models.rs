@@ -496,6 +496,11 @@ impl Desktop {
     }
 
     pub(super) fn preload_models(&mut self, cx: &mut Context<Self>) {
+        // On Windows, some providers start a console when queried. Load their
+        // catalogs on demand instead of starting those processes at launch.
+        if cfg!(windows) {
+            return;
+        }
         let source = self.picker_source(cx);
         if !self.model_catalogs.contains_key(&source)
             && source.1.is_dir()
