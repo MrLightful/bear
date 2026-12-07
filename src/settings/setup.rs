@@ -18,10 +18,15 @@ pub(super) const CLAUDE_GUIDE: &str =
 pub(super) const CLAUDE_AUTH_GUIDE: &str = "https://code.claude.com/docs/en/agent-sdk/quickstart";
 
 pub fn executable_exists(path: &Path) -> bool {
+    resolve_executable(path).is_some()
+}
+
+fn resolve_executable(path: &Path) -> Option<PathBuf> {
     if path.is_absolute() {
-        return is_executable(path);
+        executable_at(path.to_owned())
+    } else {
+        on_path(path)
     }
-    on_path(path).is_some()
 }
 
 pub(super) fn on_path(name: &Path) -> Option<PathBuf> {
@@ -29,7 +34,19 @@ pub(super) fn on_path(name: &Path) -> Option<PathBuf> {
         .iter()
         .flat_map(std::env::split_paths)
         .map(|dir| dir.join(name))
-        .find(|path| is_executable(path))
+        .find_map(executable_at)
+}
+
+fn executable_at(path: PathBuf) -> Option<PathBuf> {
+    #[cfg(windows)]
+    if path.extension().is_none() {
+        // npm installs an extensionless shell script alongside its Windows shim.
+        return ["exe", "com", "cmd", "bat"]
+            .into_iter()
+            .map(|extension| path.with_extension(extension))
+            .find(|candidate| is_executable(candidate));
+    }
+    is_executable(&path).then_some(path)
 }
 
 fn is_executable(path: &Path) -> bool {
@@ -50,6 +67,20 @@ fn is_executable(path: &Path) -> bool {
     })
 }
 
+#[cfg(windows)]
+fn desktop_path(name: &Path) -> Option<PathBuf> {
+    if name != Path::new("claude") && name != Path::new("claude-agent-acp") {
+        return None;
+    }
+    dirs::home_dir()
+        .map(|home| home.join(".local/bin"))
+        .into_iter()
+        .chain(dirs::data_local_dir().map(|dir| dir.join("Microsoft/WinGet/Links")))
+        .chain(dirs::data_dir().map(|dir| dir.join("npm")))
+        .find_map(|dir| executable_at(dir.join(name)))
+}
+
+#[cfg(not(windows))]
 fn desktop_path(name: &Path) -> Option<PathBuf> {
     // Scripted checks supply their own HOME and PATH with recorded fixtures.
     let system_bins: &[&str] = if scripted_qualification() {
@@ -61,8 +92,7 @@ fn desktop_path(name: &Path) -> Option<PathBuf> {
         .into_iter()
         .map(|home| home.join(".local/bin"))
         .chain(system_bins.iter().map(PathBuf::from))
-        .map(|dir| dir.join(name))
-        .find(|path| is_executable(path))
+        .find_map(|dir| executable_at(dir.join(name)))
 }
 
 #[cfg(unix)]
@@ -70,6 +100,7 @@ pub(crate) fn desktop_executable(name: &Path) -> Option<PathBuf> {
     on_path(name).or_else(|| desktop_path(name))
 }
 
+#[cfg(not(windows))]
 fn scripted_qualification() -> bool {
     #[cfg(all(feature = "qualification", target_os = "macos"))]
     return crate::qualification::scripted();
@@ -84,6 +115,11 @@ pub fn default_executable(state: &Path, provider: Provider, name: &Path) -> Path
     {
         return release.executable(state);
     }
+    #[cfg(windows)]
+    if let Some(path) = resolve_executable(name) {
+        return path;
+    }
+    #[cfg(not(windows))]
     if executable_exists(name) {
         return name.to_owned();
     }
@@ -306,6 +342,10 @@ fn swap_release(_: &Path, _: &Path) -> io::Result<()> {
 }
 
 fn probe_command(executable: &Path) -> Command {
+    #[cfg(windows)]
+    let resolved = resolve_executable(executable);
+    #[cfg(windows)]
+    let executable = resolved.as_deref().unwrap_or(executable);
     #[allow(unused_mut)]
     let mut command = Command::new(executable);
     #[cfg(windows)]
@@ -366,15 +406,9 @@ fn claude_command(instance: &ProviderInstance) -> Option<Command> {
     {
         path
     } else {
-        let adapter = if instance.executable.is_absolute() {
-            Some(instance.executable.clone())
-        } else {
-            on_path(&instance.executable)
-        };
-        adapter
+        resolve_executable(&instance.executable)
             .and_then(|path| fs::canonicalize(path).ok())
-            .map(|path| path.with_file_name("claude"))
-            .filter(|path| is_executable(path))
+            .and_then(|path| executable_at(path.with_file_name("claude")))
             .or_else(|| on_path(Path::new("claude")))
             .or_else(|| desktop_path(Path::new("claude")))?
     };
@@ -469,6 +503,23 @@ pub(super) fn codex_login_command(instance: &ProviderInstance) -> String {
     command.extend(instance.args.iter().map(|arg| quote(arg)));
     command.push("login".into());
     command.join(" ")
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn resolves_windows_provider_executable_suffixes() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let adapter = directory.path().join("claude-agent-acp");
+    let shim = adapter.with_extension("cmd");
+    let native = adapter.with_extension("exe");
+    fs::write(&adapter, "#!/bin/sh")?;
+    assert_eq!(resolve_executable(&adapter), None);
+    fs::write(&shim, [])?;
+    assert_eq!(resolve_executable(&adapter), Some(shim.clone()));
+    fs::write(&native, [])?;
+    assert_eq!(resolve_executable(&adapter), Some(native));
+    assert_eq!(resolve_executable(&shim), Some(shim));
+    Ok(())
 }
 
 #[cfg(all(test, target_os = "macos"))]

@@ -964,6 +964,12 @@ impl Settings {
             .when(self.prefs.provider_presets.contains(&instance.id), |page| {
                 page.child(hint("Install and sign in with the provider’s CLI, then restart Bear to find the installation.", cx))
             })
+            .when(cfg!(windows) && instance.driver == Provider::ClaudeAgent, |page| {
+                page.child(hint(
+                    "Install the Claude Agent ACP adapter. If you already have Claude Code, set CLAUDE_CODE_EXECUTABLE under Environment to the full path to claude.exe.",
+                    cx,
+                ))
+            })
             .when(custom, |page| {
                 page.child(
                     v_flex()
