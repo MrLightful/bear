@@ -13,7 +13,24 @@ python3 scripts/install-desktop.py "$HOME/Applications/Bear.app"
 "$HOME/Applications/Bear.app/Contents/MacOS/bear"
 ```
 
-Use **Settings → Providers → Add provider** for Cursor, Grok Build, fx, Kiro, Antigravity, OpenCode, Pi, and Muse Code. Bear finds installed CLIs at startup. If it cannot find one, open the provider's installation guide or save the full path under **Custom executable**. Restart Bear after installing a CLI or saving its path, then choose the provider from the composer.
+## Set up an agent
+
+Open **Settings → Providers → Add provider** and select the agent you want to use. Bear can install the pinned Codex and Claude Agent packages on macOS, Windows, and Linux, on x64 and Arm64. The managed packages live in Bear’s data folder. Bear checks the installed version and sign-in status when the install finishes. On Linux, the installer uses `curl` and `tar` from `/usr/bin`.
+
+| Provider | Executable Bear looks for | Setup |
+| --- | --- | --- |
+| Codex | `codex` | Choose **Install Codex** or use an installed CLI with app-server support. If sign-in is needed, use **Copy sign-in command**. On Windows, paste it into PowerShell. |
+| Claude Agent | `claude-agent-acp` | Choose **Install Claude Agent** to install the adapter and its bundled Claude CLI. To use an existing Claude CLI, set `CLAUDE_CODE_EXECUTABLE` under **Environment** to its full path. |
+| Cursor | `agent` | Use an existing Cursor CLI with `agent acp`. For a new installation of the unified CLI, choose Grok Build. |
+| Grok Build | `grok` | Install and sign in with the Grok Build CLI that exposes its ACP server. |
+| fx | `fx` | Install and sign in with the fx CLI. Upstream publishes builds for macOS and Linux. |
+| Kiro | `kiro-cli` | Install and sign in with the Kiro CLI that supports ACP. |
+| Antigravity | `agy` | Install and sign in with the Antigravity CLI that supports `agy acp`. |
+| OpenCode | `opencode` | Install the CLI or configure an existing loopback server. |
+| Pi | `pi` | Install the Pi CLI that supports RPC mode and configure its model credentials. |
+| Muse Code | `muse` | Install and sign in with the Muse CLI that exposes its MSP server. |
+
+For a CLI you install yourself, use the **Installation guide** in Bear to check the vendor’s platform requirements. Bear finds installed CLIs at startup. If discovery misses one, save the full path under **Custom executable**. A CLI installed only inside WSL is available to Linux processes in that distribution. Native Windows Bear needs a Windows-launchable executable. Restart Bear after installing an external CLI or saving a path, then choose the provider from the composer.
 
 For a separate provider instance or custom launch arguments, set `HUGGLER_PROVIDERS` to the path of a JSON file before launch. This file registers a separate Cursor instance.
 
@@ -24,6 +41,8 @@ For a separate provider instance or custom launch arguments, set `HUGGLER_PROVID
 ```
 
 Use unique instance IDs. A JSON entry with the same ID as one of the eight presets replaces that preset. `HUGGLER_CODEX` and `HUGGLER_CLAUDE_ACP` override the executables for `codex` and `claudeAgent`. Use JSON to register other ACP agents or connect an existing OpenCode server. [Provider configuration](https://github.com/MrLightful/huggler/blob/master/docs-app/content/docs/guides/configure-providers.mdx)
+
+## Start a coding conversation
 
 1. **Start a conversation.** Choose **Create**, open **Choose project**, and search projects by name or checkout path. **Add project** creates a named group. Open its detail page from **Projects** to attach or detach Git checkouts, rename the project, change its icon, or configure terminal actions. A project without a checkout starts conversations in scratch directories. A multi-repo project starts a detached linked worktree from each repository’s default branch. Each repository needs at least one commit. Use **Browse** in **Create with Setup…** to work in a specific checkout without selecting a project.
 
