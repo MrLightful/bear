@@ -93,7 +93,8 @@ jobs:
       - name: Test native provider setup
         if: runner.os != 'macOS'
         shell: bash
-        run: cargo test --locked --release --bin bear --target "$BEAR_TARGET" --target-dir target settings::setup::
+        run: |
+          cargo test --locked --release --bin bear --target "$BEAR_TARGET" --target-dir target settings::setup::
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: bear-${{ matrix.target }}
