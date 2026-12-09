@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+* Install Codex and Claude Agent from Bear’s provider settings on Windows and Linux (x64 and Arm64). ([#98](https://github.com/MrLightful/bear/pull/98))
+* Show distinct icons in Overview for open, merged, closed, and draft pull requests. ([#95](https://github.com/MrLightful/bear/pull/95))
+
+### Performance
+
+* Render only visible and nearby rows in long conversation sidebars, and free image and PDF preview memory when switching conversations. Previews reload when you return. ([#96](https://github.com/MrLightful/bear/pull/96))
+
+### Bug Fixes
+
+* Launch Bear from Windows Explorer without opening a console window. ([#97](https://github.com/MrLightful/bear/pull/97))
+* Restore the release packaging workflow by fixing its YAML. ([#99](https://github.com/MrLightful/bear/pull/99))
+
 ## 0.1.0 (2026-12-05)
 
 
