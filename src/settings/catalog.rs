@@ -19,14 +19,14 @@ pub(super) const PRESETS: &[ProviderPreset] = &[
         name: "Cursor",
         executable: "agent",
         args: &["acp"],
-        guide: "https://cursor.com/docs/cli/installation",
+        guide: "https://grok.com/help/integrations/cli",
     },
     ProviderPreset {
         driver: Provider::Grok,
         name: "Grok Build",
         executable: "grok",
         args: &["--permission-mode", "default", "agent", "stdio"],
-        guide: "https://docs.x.ai/build/overview#install",
+        guide: "https://docs.grok.com/build/overview",
     },
     ProviderPreset {
         driver: Provider::Fx,
@@ -40,7 +40,7 @@ pub(super) const PRESETS: &[ProviderPreset] = &[
         name: "Kiro",
         executable: "kiro-cli",
         args: &["acp", "--agent-engine=v3", "--auth-method=cli"],
-        guide: "https://kiro.dev/docs/getting-started/installation/",
+        guide: "https://kiro.dev/docs/cli/installation/",
     },
     ProviderPreset {
         driver: Provider::OpenCode,
@@ -54,7 +54,7 @@ pub(super) const PRESETS: &[ProviderPreset] = &[
         name: "Antigravity",
         executable: "agy",
         args: &["acp"],
-        guide: "https://antigravity.google/docs/ide/extensions/acp/#before-you-begin",
+        guide: "https://antigravity.google/docs/cli/acp/",
     },
     ProviderPreset {
         driver: Provider::Pi,

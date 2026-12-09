@@ -122,7 +122,7 @@ Open a **CI** run or run **Release candidates** from the GitHub Actions tab. Dow
 
 The Linux executable links against system libraries. On Ubuntu 24.04, install `libfreetype6`, `libxcb1`, `libxkbcommon0`, and `libxkbcommon-x11-0` if they are missing.
 
-Desktop runtime qualification runs on macOS. Linux and Windows packages are build-verified. The macOS packaging job uses `--package-only`. Run the command above in a macOS GUI session to also verify launch, database creation, and quit. [Release candidates workflow](../.github/workflows/release-candidates.yml)
+Desktop runtime qualification runs on macOS. Linux and Windows release jobs build the packages and run native provider setup unit tests. The Windows jobs also check startup in command mode and the pull-request command streams. The macOS packaging job uses `--package-only`. Run the command above in a macOS GUI session to also verify launch, database creation, and quit. [Release candidates workflow](../.github/workflows/release-candidates.yml)
 
 ## Publish a desktop release
 
