@@ -1,13 +1,13 @@
 # Changelog
 
-## Unreleased
+## [0.2.0](https://github.com/MrLightful/bear/compare/v0.1.0...v0.2.0) (2026-12-10)
 
 ### Features
 
 * Install Codex and Claude Agent from Bear’s provider settings on Windows and Linux (x64 and Arm64). ([#98](https://github.com/MrLightful/bear/pull/98))
 * Show distinct icons in Overview for open, merged, closed, and draft pull requests. ([#95](https://github.com/MrLightful/bear/pull/95))
 
-### Performance
+### Performance Improvements
 
 * Render only visible and nearby rows in long conversation sidebars, and free image and PDF preview memory when switching conversations. Previews reload when you return. ([#96](https://github.com/MrLightful/bear/pull/96))
 
