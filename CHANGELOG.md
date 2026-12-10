@@ -1,13 +1,13 @@
 # Changelog
 
-## Unreleased
+## [0.2.0](https://github.com/MrLightful/bear/compare/v0.1.0...v0.2.0) (2026-12-10)
 
 ### Features
 
 * Install Codex and Claude Agent from Bear’s provider settings on Windows and Linux (x64 and Arm64). ([#98](https://github.com/MrLightful/bear/pull/98))
 * Show distinct icons in Overview for open, merged, closed, and draft pull requests. ([#95](https://github.com/MrLightful/bear/pull/95))
 
-### Performance
+### Performance Improvements
 
 * Render only visible and nearby rows in long conversation sidebars, and free image and PDF preview memory when switching conversations. Previews reload when you return. ([#96](https://github.com/MrLightful/bear/pull/96))
 
@@ -15,25 +15,6 @@
 
 * Launch Bear from Windows Explorer without opening a console window. ([#97](https://github.com/MrLightful/bear/pull/97))
 * Restore the release packaging workflow by fixing its YAML. ([#99](https://github.com/MrLightful/bear/pull/99))
-
-## [0.2.0](https://github.com/MrLightful/bear/compare/v0.1.0...v0.2.0) (2026-12-10)
-
-
-### Features
-
-* install Codex and Claude Agent on Windows and Linux ([10de62c](https://github.com/MrLightful/bear/commit/10de62cbf4226d696e9012fc964aac9f17d504d1))
-* show pull request status icons in Overview ([19e1495](https://github.com/MrLightful/bear/commit/19e1495f2891fe51e6f58c9939f620bc68dcd581))
-
-
-### Bug Fixes
-
-* launch Bear on Windows without a console window ([524ac1c](https://github.com/MrLightful/bear/commit/524ac1cc1c949884e9d6e406bd45226f1f770b0c))
-* restore release candidate packaging by fixing workflow YAML ([cb86d58](https://github.com/MrLightful/bear/commit/cb86d587eadb4ec2efa21b00bd6ff17da5d65aaf))
-
-
-### Performance Improvements
-
-* render only visible conversation sidebar rows and free unused previews ([ed4bd15](https://github.com/MrLightful/bear/commit/ed4bd157d1e228a7a1967d2ddd218657ea78c508))
 
 ## 0.1.0 (2026-12-05)
 
