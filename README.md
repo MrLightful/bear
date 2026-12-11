@@ -25,6 +25,12 @@ Largely inspired by [Conductor](https://www.conductor.build/). Also by [T3 Code]
 
 Download Bear from [GitHub Releases](https://github.com/MrLightful/bear/releases).
 
+- **macOS:** When a release includes a DMG, open the one for Apple Silicon (arm64) or Intel (x86_64) and drag Bear to Applications. The ZIP contains the same app.
+- **Windows:** When a release includes a setup executable, use the one for x64 or ARM64. The ZIP is the portable alternative.
+- **Linux:** Extract the archive for your architecture and run `bear`.
+
+The current release pipeline does not use Apple Developer ID notarization or Windows Authenticode signing. Your operating system may warn about the download.
+
 ### Run from source
 
 On macOS, you'll need Git, Xcode, Rust/Cargo 1.94.1 or later, and a signed-in Codex CLI. Run this from the repository root.

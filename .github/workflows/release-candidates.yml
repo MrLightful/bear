@@ -8,9 +8,9 @@ on:
         description: Git ref to package
         type: string
     outputs:
-      archive-count:
+      package-count:
         description: Number of desktop packages expected from the matrix
-        value: ${{ jobs.desktop.outputs.archive-count }}
+        value: ${{ jobs.desktop.outputs.package-count }}
 
 permissions:
   contents: read
@@ -21,7 +21,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     outputs:
-      archive-count: ${{ strategy.job-total }}
+      package-count: ${{ strategy.job-total }}
     strategy:
       fail-fast: false
       matrix:
@@ -76,9 +76,9 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-docs
           cargo install --locked cargo-about --version 0.9.1 --features cli
           cargo about --version
-      - name: Build and verify the macOS app archive
+      - name: Build and verify the macOS ZIP and DMG
         if: runner.os == 'macOS'
-        run: python scripts/check-desktop-release.py --package-only target/distribution
+        run: python scripts/check-desktop-release.py --package-only --dmg target/distribution
       - name: Build and archive the release executable
         if: runner.os != 'macOS'
         shell: bash
@@ -90,6 +90,30 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: python scripts/check-windows-desktop.py "target/$BEAR_TARGET/release/bear.exe"
+      - name: Install pinned NSIS
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco upgrade nsis --version=3.13.0 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "NSIS installation failed ($LASTEXITCODE)" }
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
+            "$env:ProgramFiles\NSIS\makensis.exe",
+            (Get-Command makensis -ErrorAction SilentlyContinue).Source
+          ) | Where-Object { $_ -and (Test-Path $_ -PathType Leaf) } | Select-Object -Unique
+          foreach ($candidate in $candidates) {
+            if ((& $candidate /VERSION) -match '^v?3\.13(?:\.0)?$') {
+              (Split-Path $candidate) >> $env:GITHUB_PATH
+              exit 0
+            }
+          }
+          throw "NSIS 3.13 was not found after installation"
+      - name: Build and verify the Windows setup installer
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python scripts/package-windows-installer.py "$BEAR_TARGET"
+          python scripts/check-windows-installer.py "$BEAR_TARGET"
       - name: Test native provider setup
         if: runner.os != 'macOS'
         shell: bash

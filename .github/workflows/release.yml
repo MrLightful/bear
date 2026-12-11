@@ -78,31 +78,49 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       RELEASE_TAG: ${{ needs.release.outputs.tag }}
-      ARCHIVE_COUNT: ${{ needs.build.outputs.archive-count }}
+      PACKAGE_COUNT: ${{ needs.build.outputs.package-count }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: bear-*
           path: distribution
-      - name: Attach archives and publish the release
+      - name: Attach installers and archives, then publish the release
         shell: bash
         run: |
           version="${RELEASE_TAG#v}"
           shopt -s nullglob
           packages=(distribution/bear-*/)
-          if [[ "${#packages[@]}" == 0 || "${#packages[@]}" != "$ARCHIVE_COUNT" ]]; then
-            echo "::error::Expected $ARCHIVE_COUNT build artifacts, found ${#packages[@]}"
+          if [[ "${#packages[@]}" == 0 || "${#packages[@]}" != "$PACKAGE_COUNT" ]]; then
+            echo "::error::Expected $PACKAGE_COUNT build artifacts, found ${#packages[@]}"
             exit 1
           fi
 
-          archives=()
+          assets=()
           for package in "${packages[@]}"; do
-            files=("$package"bear-"$version"-*.zip "$package"bear-"$version"-*.tar.gz)
-            if [[ "${#files[@]}" != 1 || ! -s "${files[0]}" ]]; then
-              echo "::error::Expected one nonempty Bear $version archive in $package"
+            target="${package%/}"
+            target="${target##*/}"
+            target="${target#bear-}"
+            case "$target" in
+              aarch64-apple-darwin) base="bear-$version-macos-arm64"; names=("$base.zip" "$base.dmg") ;;
+              x86_64-apple-darwin) base="bear-$version-macos-x86_64"; names=("$base.zip" "$base.dmg") ;;
+              aarch64-pc-windows-msvc|x86_64-pc-windows-msvc)
+                base="bear-$version-$target"; names=("$base.zip" "$base-setup.exe") ;;
+              aarch64-unknown-linux-gnu|x86_64-unknown-linux-gnu)
+                names=("bear-$version-$target.tar.gz") ;;
+              *) echo "::error::Unexpected Bear build target $target"; exit 1 ;;
+            esac
+            files=("$package"*)
+            if [[ "${#files[@]}" != "${#names[@]}" ]]; then
+              echo "::error::Unexpected asset count for $target"
               exit 1
             fi
-            archives+=("${files[0]}")
+            for name in "${names[@]}"; do
+              if [[ ! -f "$package$name" || ! -s "$package$name" ]]; then
+                echo "::error::Missing or empty release asset $name"
+                exit 1
+              fi
+              assets+=("$package$name")
+            done
           done
 
           draft="$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)"
@@ -118,6 +136,6 @@ jobs:
                [[ "$(printf '%s\n' "$latest_tag" "$RELEASE_TAG" | sort -V | tail -n 1)" == "$latest_tag" ]]; then
               latest=false
             fi
-            gh release upload "$RELEASE_TAG" "${archives[@]}" --clobber
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
             gh release edit "$RELEASE_TAG" --draft=false --verify-tag --latest="$latest"
           fi

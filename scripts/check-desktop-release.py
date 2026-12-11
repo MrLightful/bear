@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Verify the production app archive, with an optional app launch."""
+"""Verify the production app packages, with an optional app launch."""
 import argparse
+import filecmp
 from pathlib import Path
 import plistlib
 import sqlite3
@@ -54,7 +55,39 @@ def launch_and_quit(app, case):
         print("Production app opened default state and quit, schema", schema)
 
 
-def check(output, *, package_only=False):
+def create_disk_image(app, image, case):
+    volume = case / "Bear Disk Image"
+    volume.mkdir()
+    subprocess.run(["ditto", app, volume / app.name], check=True)
+    (volume / "Applications").symlink_to("/Applications")
+    subprocess.run([
+        "hdiutil", "create", "-srcfolder", volume, "-volname", "Bear",
+        "-fs", "HFS+", "-format", "UDZO", image,
+    ], check=True)
+    subprocess.run(["hdiutil", "verify", image], check=True)
+
+    mount = case / "Mounted Bear"
+    mount.mkdir()
+    subprocess.run([
+        "hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, image,
+    ], check=True)
+    try:
+        shortcut = mount / "Applications"
+        if not shortcut.is_symlink() or shortcut.readlink() != Path("/Applications"):
+            raise RuntimeError("DMG is missing the Applications shortcut")
+        copied = case / "Copied from DMG" / app.name
+        copied.parent.mkdir()
+        subprocess.run(["ditto", mount / app.name, copied], check=True)
+        subprocess.run(["codesign", "--verify", "--strict", copied], check=True)
+        for source in app.rglob("*"):
+            relative = source.relative_to(app)
+            if source.is_file() and not filecmp.cmp(source, copied / relative, shallow=False):
+                raise RuntimeError(f"DMG app differs from ZIP: {relative}")
+    finally:
+        subprocess.run(["hdiutil", "detach", mount], check=True)
+
+
+def check(output, *, package_only=False, dmg=False):
     output.mkdir(parents=True, exist_ok=True)
     with (tempfile.TemporaryDirectory(prefix="huggler release ") as tmp,
           tempfile.TemporaryDirectory(dir=output) as staging):
@@ -87,12 +120,17 @@ def check(output, *, package_only=False):
             print(f"  {size:>10}  {path}")
         if not package_only:
             launch_and_quit(installed, case)
+        if dmg:
+            image = archive.with_suffix(".dmg")
+            create_disk_image(installed, image, case)
+            image.replace(output / image.name)
         archive.replace(output / archive.name)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package-only", action="store_true", help="verify the archive without launching the app")
-    parser.add_argument("output", type=Path, help="directory for the release ZIP")
+    parser.add_argument("--dmg", action="store_true", help="also create and verify a drag-to-Applications disk image")
+    parser.add_argument("output", type=Path, help="directory for the release packages")
     options = parser.parse_args()
-    check(options.output.resolve(), package_only=options.package_only)
+    check(options.output.resolve(), package_only=options.package_only, dmg=options.dmg)
