@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/MrLightful/bear/compare/v0.2.0...v0.2.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **release:** ship macOS and Windows installers ([#102](https://github.com/MrLightful/bear/issues/102)) ([7ace0d5](https://github.com/MrLightful/bear/commit/7ace0d5e3af10386c6372d39e733980dadca0350))
+
 ## [0.2.0](https://github.com/MrLightful/bear/compare/v0.1.0...v0.2.0) (2026-12-10)
 
 ### Features
