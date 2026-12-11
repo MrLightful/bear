@@ -90,15 +90,24 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: python scripts/check-windows-desktop.py "target/$BEAR_TARGET/release/bear.exe"
-      - name: Ensure NSIS is installed on Windows x64
-        if: runner.os == 'Windows' && runner.arch == 'X64'
+      - name: Install pinned NSIS
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
-          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path $nsis)) {
-            choco install nsis --version=3.10.0 --yes --no-progress
-            if ($LASTEXITCODE -ne 0) { throw "NSIS installation failed ($LASTEXITCODE)" }
+          choco upgrade nsis --version=3.13.0 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "NSIS installation failed ($LASTEXITCODE)" }
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
+            "$env:ProgramFiles\NSIS\makensis.exe",
+            (Get-Command makensis -ErrorAction SilentlyContinue).Source
+          ) | Where-Object { $_ -and (Test-Path $_ -PathType Leaf) } | Select-Object -Unique
+          foreach ($candidate in $candidates) {
+            if ((& $candidate /VERSION) -match '^v?3\.13(?:\.0)?$') {
+              (Split-Path $candidate) >> $env:GITHUB_PATH
+              exit 0
+            }
           }
+          throw "NSIS 3.13 was not found after installation"
       - name: Build and verify the Windows setup installer
         if: runner.os == 'Windows'
         shell: bash
