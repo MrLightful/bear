@@ -5,6 +5,7 @@ use anyhow::{Result, ensure};
 use gpui::*;
 use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};
 use objc2_foundation::{MainThreadMarker, NSPoint, NSString};
+use objc2_user_notifications::{UNNotification, UNUserNotificationCenter};
 use serde::Deserialize;
 use std::{
     collections::HashMap,
@@ -38,6 +39,7 @@ pub enum Step {
     Key(String),
     ReleaseEnter,
     See(String),
+    SeeBackgroundNotification(String),
     RightOf([String; 2]),
     SameLine([String; 2]),
     RememberX(String),
@@ -112,6 +114,46 @@ pub fn take_prompt_answer(cx: &mut App) -> Option<usize> {
 
 pub(crate) fn scripted() -> bool {
     std::env::var_os("HUGGLER_UI_SCRIPT").is_some()
+}
+
+pub(crate) fn checks_background_notifications() -> bool {
+    std::env::var_os("HUGGLER_UI_SYSTEM_NOTIFICATIONS").is_some()
+}
+
+async fn see_background_notification(body: &str, cx: &AsyncApp) -> Result<()> {
+    use objc2_app_kit::NSRunningApplication;
+    use objc2_foundation::NSArray;
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let center = UNUserNotificationCenter::currentNotificationCenter();
+    let expected = NSString::from_str(body);
+    loop {
+        ensure!(
+            !NSRunningApplication::currentApplication().isActive(),
+            "Bear must remain in the background for the notification check"
+        );
+        let (send, receive) = smol::channel::bounded(1);
+        let expected = expected.clone();
+        center.getDeliveredNotificationsWithCompletionHandler(&block2::RcBlock::new(
+            move |notifications: std::ptr::NonNull<NSArray<UNNotification>>| {
+                // The array remains valid while Notification Center runs the callback.
+                let found = unsafe { notifications.as_ref() }
+                    .iter()
+                    .any(|notification| notification.request().content().body() == expected);
+                let _ = send.try_send(found);
+            },
+        ));
+        if receive.recv().await? {
+            return Ok(());
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "Notification Center did not receive a completion alert for {body:?}"
+        );
+        cx.background_executor()
+            .timer(Duration::from_millis(250))
+            .await;
+    }
 }
 
 #[derive(Default)]
@@ -241,6 +283,9 @@ fn advance(step: &Step, window: &mut Window, cx: &mut App) -> bool {
             true
         }
         Step::Screenshot(_) => unreachable!("screenshots run after presenting the frame"),
+        Step::SeeBackgroundNotification(_) => {
+            unreachable!("Notification Center is checked asynchronously")
+        }
         Step::CenterX(key, x) => controls
             .get(key.as_str())
             .is_some_and(|bounds| (f32::from(bounds.center().x) - f32::from(*x)).abs() < 2.),
@@ -341,6 +386,14 @@ pub fn run(steps: Vec<Step>, window: AnyWindowHandle, cx: &mut App) {
     }
     cx.spawn(async move |cx| {
         for step in steps {
+            if let Step::SeeBackgroundNotification(body) = &step {
+                if let Err(error) = see_background_notification(body, cx).await {
+                    eprintln!("{error:#}");
+                    cx.update(|cx| cx.quit())?;
+                    return Ok(());
+                }
+                continue;
+            }
             if let Step::Screenshot(screenshot) = step {
                 let mut cx = cx.clone();
                 if let Err(error) = screenshot.run(window, &mut cx).await {

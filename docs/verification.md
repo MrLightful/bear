@@ -27,6 +27,12 @@ The Mermaid check verifies the open-fence source view, rendering after the fence
 python3 scripts/check-desktop-mermaid.py target/desktop/debug/bear
 ```
 
+To verify background completion notifications, install a qualification bundle with its own bundle identifier in your Applications folder. Launch it once with `HUGGLER_STATE_DIR` set to a temporary directory and allow notifications in macOS. Quit the bundle, keep another app in focus, and run the check against the installed executable. The check uses isolated conversation state and verifies delivery through Notification Center.
+
+```sh
+python3 scripts/check-desktop-settings.py "$HOME/Applications/Bear Qualification.app/Contents/MacOS/bear" --background-notifications
+```
+
 The merged-PR settlement check drives the desktop with a local GitHub fixture. It verifies selected and background conversations, the persisted General setting, closed PRs, and edits or branch switches during a status request. It tracks each app PID and verifies exit.
 
 ```sh
