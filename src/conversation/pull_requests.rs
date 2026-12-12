@@ -1,9 +1,6 @@
 use super::*;
 use crate::github::{Checkout, github_authorization};
-use gpui_component::{
-    StyledExt,
-    text::{LINK_ICON_SPACE, TextView, TextViewStyle},
-};
+use gpui_component::StyledExt;
 use huggler::repository::github::{PullRequestState, PullRequestSummary};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -208,19 +205,19 @@ pub(super) async fn choices(
     Ok(choices.into_iter().map(|(_, item)| item).collect())
 }
 
-struct DisplayLink<'a> {
-    range: Range<usize>,
-    pr: Reference,
+pub(super) struct DisplayLink<'a> {
+    pub(super) range: Range<usize>,
+    pub(super) pr: Reference,
     url: &'a str,
 }
 
 impl DisplayLink<'_> {
-    fn markdown(&self) -> String {
+    pub(super) fn markdown(&self) -> String {
         format!("[{}](<{}>)", self.pr.label(), self.url)
     }
 }
 
-fn caption_links(text: &str) -> Vec<DisplayLink<'_>> {
+pub(super) fn caption_links(text: &str) -> Vec<DisplayLink<'_>> {
     let mut links = pasted_links(text);
     links.extend(text.match_indices("[#").filter_map(|(start, _)| {
         let digits = text[start + 2..]
@@ -239,10 +236,6 @@ fn caption_links(text: &str) -> Vec<DisplayLink<'_>> {
     }));
     links.sort_unstable_by_key(|link| link.range.start);
     links
-}
-
-pub(super) fn has_caption_links(text: &str) -> bool {
-    !caption_links(text).is_empty()
 }
 
 pub(super) fn pasted_references(text: &str) -> impl Iterator<Item = (Range<usize>, String)> + '_ {
@@ -442,24 +435,7 @@ pub(super) fn link_preview(
                 .into(),
             )
         }),
-        on_layout: {
-            #[cfg(all(feature = "qualification", target_os = "macos"))]
-            {
-                Some(|url, bounds, cx| {
-                    if crate::qualification::scripted() && Reference::from_url(url).is_some() {
-                        crate::qualification::observe_bounds(
-                            format!("pr-link/{url}").into(),
-                            bounds,
-                            cx,
-                        );
-                    }
-                })
-            }
-            #[cfg(not(all(feature = "qualification", target_os = "macos")))]
-            {
-                None
-            }
-        },
+        ..super::markdown_view::mention_preview()
     }
 }
 
@@ -603,87 +579,6 @@ impl Render for Card {
                     );
                 }
                 card
-            }
-        }
-    }
-}
-
-pub(super) fn caption(
-    id: String,
-    text: &str,
-    width: Pixels,
-    checkout: Checkout,
-    executor: tokio::runtime::Handle,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<Div> {
-    let links = caption_links(text);
-    if links.is_empty() {
-        return None;
-    }
-    let mut source = String::new();
-    let mut visible = String::new();
-    let mut end = 0;
-    for link in links {
-        let range = &link.range;
-        if range.start < end {
-            continue;
-        }
-        let prefix = &text[end..range.start];
-        escape_caption(prefix, &mut source);
-        visible.push_str(prefix);
-        visible.push_str(LINK_ICON_SPACE);
-        visible.push_str(&link.pr.label());
-        source.push_str(&link.markdown());
-        end = range.end;
-    }
-    escape_caption(&text[end..], &mut source);
-    visible.push_str(&text[end..]);
-    let style = window.text_style();
-    let caption_size = rems(0.875);
-    let font_size = caption_size.to_pixels(window.rem_size());
-    let run = style.to_run(visible.len());
-    let width = window
-        .text_system()
-        .shape_text(visible.into(), font_size, &[run], None, None)
-        .map_or(width, |lines| {
-            let measured = lines
-                .iter()
-                .map(|line| line.width())
-                .fold(px(0.), Pixels::max);
-            (measured.ceil() + px(1.)).min(width)
-        });
-    Some(
-        div()
-            .w(width)
-            .text_size(caption_size)
-            .line_height(attachments::MESSAGE_LINE_HEIGHT)
-            .child(
-                TextView::markdown(SharedString::from(id), source, window, cx)
-                    .style(TextViewStyle {
-                        highlight_theme: cx.theme().highlight_theme.clone(),
-                        is_dark: cx.theme().mode.is_dark(),
-                        ..Default::default()
-                    })
-                    .link_preview(link_preview(checkout, executor))
-                    .on_link_click(Arc::new(|url, _, cx| open_link(url, cx)))
-                    .selectable(true),
-            ),
-    )
-}
-
-fn escape_caption(text: &str, output: &mut String) {
-    for ch in text.chars() {
-        match ch {
-            '\n' => output.push_str("  \n"),
-            ' ' => output.push_str("&#32;"),
-            '\t' => output.push_str("&#9;"),
-            '\r' => (),
-            ch => {
-                if ch.is_ascii_punctuation() {
-                    output.push('\\');
-                }
-                output.push(ch);
             }
         }
     }

@@ -62,6 +62,14 @@ impl RowOffset {
 }
 
 impl MessageQueue {
+    pub(super) fn edits_input(&self, input: EntityId) -> bool {
+        !self.collapsed
+            && self
+                .editing
+                .as_ref()
+                .is_some_and(|edit| edit.input.entity_id() == input)
+    }
+
     pub(super) fn hides_run(&self, detail: &ConversationDetail, run: &RunId) -> bool {
         Self::hidden(&self.messages, &detail.activity, run)
     }
@@ -285,8 +293,29 @@ impl MessageQueue {
             .queued_messages(&detail.id)?
             .into_iter()
             .map(|message| {
-                let mut preview: String = message.preview.chars().take(240).collect();
-                if message.truncated || preview.len() < message.preview.len() {
+                let source = message.preview.as_str();
+                let end = queue_preview_end(source);
+                // The store caps history previews in bytes. If a link opened in the
+                // visible prefix has no closing parenthesis, resolve it from the body.
+                let body = (message.truncated
+                    && source[..end].match_indices('[').any(|(start, _)| {
+                        source[start..]
+                            .split_once("](")
+                            .is_none_or(|(_, destination)| !destination.contains(')'))
+                    }))
+                .then(|| {
+                    runtime
+                        .read_message_body(&detail.id, &message.message_id)
+                        .ok()
+                })
+                .flatten();
+                let (source, end, truncated) = body
+                    .as_deref()
+                    .map_or((source, end, message.truncated), |body| {
+                        (body, queue_preview_end(body), false)
+                    });
+                let mut preview = source[..end].to_owned();
+                if truncated || end < source.len() {
                     preview.push('…');
                 }
                 let has_files = !message.attachment_names.is_empty();
@@ -453,7 +482,7 @@ impl Desktop {
     pub(super) fn message_queue(
         &self,
         thread: &ConversationDetail,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let queue = &self.workspaces[&thread.id].queue;
@@ -543,8 +572,14 @@ impl Desktop {
                         .on_drop(cx.listener(Self::drop_queued))
                         .children(queue.messages.iter().enumerate().map(|(index, message)| {
                             let offset = offsets.get(index).copied().unwrap_or_default();
-                            let row =
-                                self.queued_row(thread, queue, message, source == Some(index), cx);
+                            let row = self.queued_row(
+                                thread,
+                                queue,
+                                message,
+                                source == Some(index),
+                                window,
+                                cx,
+                            );
                             div().flex_shrink_0().child(
                                 div().relative().top(offset).child(row).when(
                                     source == Some(index),
@@ -576,6 +611,7 @@ impl Desktop {
         queue: &MessageQueue,
         message: &QueuedMessage,
         ghost: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let group = "queued-message-row";
@@ -597,7 +633,12 @@ impl Desktop {
             let cancel_id = id.clone();
             return row
                 .gap_2()
-                .child(control!("Queued message text", Input::new(&input)))
+                .child(self.message_input(
+                    suggestions::Composer::Editor("Queued message text"),
+                    &input,
+                    window,
+                    cx,
+                ))
                 .child(
                     h_flex()
                         .justify_end()
@@ -626,7 +667,8 @@ impl Desktop {
                                 })
                                 .disabled(input.read(cx).value().trim().is_empty())
                                 .on_click(cx.listener(move |view, _, window, cx| {
-                                    let text = input.read(cx).value().to_string();
+                                    let text = suggestions::provider_text(&input.read(cx).value())
+                                        .into_owned();
                                     let result = view.dispatch_queue_action(
                                         id.clone(),
                                         Action::EditQueued {
@@ -658,6 +700,13 @@ impl Desktop {
         let edit_thread = thread.id.clone();
         let edit_run = target.clone();
         let edit_message = message.id.clone();
+        let caption = queued_caption(
+            format!("queue-{}", message.id.0),
+            &message.preview,
+            window.viewport_size().width,
+            window,
+            cx,
+        );
         let delete_thread = thread.id.clone();
         let hover_foreground = cx.theme().foreground;
         let desktop = cx.entity().downgrade();
@@ -694,11 +743,7 @@ impl Desktop {
                 .child(
                     control!(
                         format!("Queued/{}", message.preview),
-                        div()
-                            .w_full()
-                            .truncate()
-                            .text_sm()
-                            .child(message.preview.clone())
+                        div().w_full().truncate().text_sm().child(caption)
                     )
                     .flex_1()
                     .min_w_0(),
@@ -747,12 +792,7 @@ impl Desktop {
                                             .auto_grow(2, 4)
                                             .default_value(text.clone())
                                     });
-                                    cx.subscribe(&input, |_, _, event, cx| {
-                                        if matches!(event, InputEvent::Change) {
-                                            cx.notify();
-                                        }
-                                    })
-                                    .detach();
+                                    Self::observe_composer(&input, window, cx);
                                     input.focus_handle(cx).focus(window);
                                     view.workspaces.get_mut(&edit_thread).unwrap().queue.editing =
                                         Some(QueueEdit {
@@ -788,13 +828,37 @@ impl Desktop {
     }
 }
 
+fn queue_preview_end(text: &str) -> usize {
+    let Some((end, _)) = text.char_indices().nth(240) else {
+        return text.len();
+    };
+    suggestions::mention_references(text)
+        .into_iter()
+        .find(|reference| reference.range.start < end && end < reference.range.end)
+        .map_or(end, |reference| reference.range.end)
+}
+
+fn queued_caption(id: String, text: &str, width: Pixels, window: &mut Window, cx: &mut App) -> Div {
+    let caption = markdown_view::caption(id, text, width, None, window, cx);
+    div()
+        .min_w_0()
+        .truncate()
+        .map(|caption_view| match caption {
+            Some(caption) => caption_view
+                .max_h(attachments::MESSAGE_LINE_HEIGHT)
+                .child(caption),
+            None => caption_view.child(text.to_owned()),
+        })
+}
+
 struct QueueDragPreview(String);
 
 impl Render for QueueDragPreview {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = px(320.);
         h_flex()
             .gap_2()
-            .max_w(px(320.))
+            .max_w(width)
             .px_2()
             .py_1()
             .rounded_md()
@@ -807,6 +871,28 @@ impl Render for QueueDragPreview {
                     .xsmall()
                     .text_color(cx.theme().muted_foreground),
             )
-            .child(div().min_w_0().truncate().child(self.0.clone()))
+            .child(queued_caption(
+                "queue-drag".into(),
+                &self.0,
+                width,
+                window,
+                cx,
+            ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::queue_preview_end;
+
+    #[test]
+    fn preview_keeps_a_file_mention_whole_at_the_cutoff() {
+        let prefix = "é".repeat(230);
+        let mention = "[@Setup.md](docs/Setup.md)";
+        let text = format!("{prefix} {mention} and continue");
+        assert_eq!(
+            &text[..queue_preview_end(&text)],
+            format!("{prefix} {mention}")
+        );
     }
 }

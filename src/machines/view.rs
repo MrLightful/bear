@@ -2,7 +2,9 @@ use super::{EnvironmentMismatch, SavedMachine, railway_cli_error};
 use crate::{
     conversation::{
         conversation_error_response,
-        markdown_view::{ResponseRenderContext, contains_mermaid_fence, prose},
+        markdown_view::{
+            ResponseRenderContext, caption, contains_mention_links, contains_mermaid_fence, prose,
+        },
         permission_card,
     },
     ui::{field, heading, hint, label, panel_frame},
@@ -494,7 +496,7 @@ impl RemoteProject {
         window: &mut Window,
         cx: &mut App,
     ) -> Div {
-        if !text.contains("![") && !contains_mermaid_fence(text) {
+        if !text.contains("![") && !contains_mention_links(text) && !contains_mermaid_fence(text) {
             return div().child(text.to_owned());
         }
         prose(
@@ -591,7 +593,15 @@ impl RemoteProject {
                         cx,
                     )
                 } else {
-                    div().child(body.clone())
+                    caption(
+                        format!("remote-user-{}", message.id),
+                        body,
+                        window.viewport_size().width,
+                        None,
+                        window,
+                        cx,
+                    )
+                    .unwrap_or_else(|| div().child(body.clone()))
                 }
             ))
             .when(truncated && full.is_none(), |row| {

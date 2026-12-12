@@ -247,6 +247,7 @@ def check_suggestions(executable, tmp, env):
         {"key": "backspace"}, {"key": "backspace"}, {"absent": "Remove @Setup (local).md"},
         {"key": "cmd-z"}, {"see": "Remove @Setup (local).md"}, {"type": " first"},
         {"key": "enter"}, {"see": ready},
+        {"see": "Mention//build-guide"}, {"see": "Mention/@Setup (local).md"},
         {"click": "Message"}, {"type": "Use /guide"},
         {"see": "suggestion//build-guide"}, {"see": "suggestion//lint.guide"},
         {"absent": "suggestion//disabled-guide"}, {"absent": "suggestion//other-checkout"},
@@ -261,6 +262,8 @@ def check_suggestions(executable, tmp, env):
         {"see": "suggestion//shared-skill"}, {"key": "down"}, {"key": "enter"},
         {"type": "again"},
         {"key": "enter"}, {"see": f"You/{followup}"}, {"see": ready},
+        {"see": "Mention//lint.guide"}, {"see": "Mention//shared-skill"},
+        {"see": "Mention/@Setup.md"}, {"see": "Mention/@docs"},
     ], env)
     frames = [json.loads(line) for line in (checkout / "frames.ndjson").read_text().splitlines()]
     assert [frame["params"]["input"][0]["text"] for frame in frames if frame.get("method") == "turn/start"] == [first, followup]

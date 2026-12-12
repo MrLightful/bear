@@ -22,7 +22,13 @@ use super::{LinkHandler, LinkPreview};
 use super::LINK_ICON_SPACE;
 type LinkRanges = Vec<(Range<usize>, LinkMark)>;
 type HighlightRanges = Vec<(Range<usize>, HighlightStyle)>;
-type LinkIcons = Vec<(usize, IconName)>;
+struct LinkIcon {
+    start: usize,
+    icon: IconName,
+    pill: bool,
+}
+
+type LinkIcons = Vec<LinkIcon>;
 
 fn decorate_links(
     text: &mut SharedString,
@@ -32,16 +38,21 @@ fn decorate_links(
 ) -> (LinkRanges, HighlightRanges, LinkIcons) {
     let mut icons = links
         .iter()
-        .filter_map(|(range, link)| (preview.icon)(&link.url).map(|icon| (range.start, icon)))
+        .filter_map(|(range, link)| {
+            let pill = (preview.pill)(&link.url);
+            let is_pill = pill.is_some();
+            let icon = pill.or_else(|| (preview.icon)(&link.url))?;
+            Some(LinkIcon { start: range.start, icon, pill: is_pill })
+        })
         .collect::<Vec<_>>();
     if icons.is_empty() {
         return (links, highlights, icons);
     }
-    icons.sort_by_key(|(index, _)| *index);
-    icons.dedup_by_key(|(index, _)| *index);
+    icons.sort_by_key(|icon| icon.start);
+    icons.dedup_by_key(|icon| icon.start);
 
     let shift = |index: usize| {
-        index + icons.partition_point(|(start, _)| *start < index) * LINK_ICON_SPACE.len()
+        index + icons.partition_point(|icon| icon.start < index) * LINK_ICON_SPACE.len()
     };
     for (range, _) in &mut links {
         *range = shift(range.start)..shift(range.end);
@@ -52,10 +63,10 @@ fn decorate_links(
 
     let mut decorated = String::new();
     let mut end = 0;
-    for (index, _) in &mut icons {
-        let original = *index;
+    for icon in &mut icons {
+        let original = icon.start;
         decorated.push_str(&text[end..original]);
-        *index = decorated.len();
+        icon.start = decorated.len();
         decorated.push_str(LINK_ICON_SPACE);
         end = original;
     }
@@ -80,7 +91,8 @@ pub(super) struct Inline {
     styled_text: StyledText,
     on_link_click: Option<LinkHandler>,
     link_preview: Option<LinkPreview>,
-    icons: Vec<(usize, IconName)>,
+    icons: LinkIcons,
+    pills: LinkRanges,
 
     state: Arc<Mutex<InlineState>>,
 }
@@ -135,13 +147,24 @@ impl Inline {
     ) -> Self {
         let mut state_guard = state.lock().unwrap();
         let mut text = state_guard.text.clone();
-        let (links, highlights, icons) = if let Some(preview) = &link_preview {
+        let (mut links, highlights, icons) = if let Some(preview) = &link_preview {
             decorate_links(&mut text, links, highlights, preview)
         } else {
             (links, highlights, Vec::new())
         };
+        let mut pills = Vec::new();
+        if let Some(preview) = &link_preview {
+            links.retain(|(range, link)| {
+                if (preview.pill)(&link.url).is_some() {
+                    pills.push((range.clone(), link.clone()));
+                    false
+                } else {
+                    true
+                }
+            });
+        }
         state_guard.set_text(text.clone());
-        state_guard.icon_spacers = icons.iter().map(|(index, _)| *index).collect();
+        state_guard.icon_spacers = icons.iter().map(|icon| icon.start).collect();
         drop(state_guard);
         Self {
             id: id.into(),
@@ -155,6 +178,7 @@ impl Inline {
             on_link_click,
             link_preview,
             icons,
+            pills,
         }
     }
 
@@ -164,7 +188,7 @@ impl Inline {
         background: Hsla,
         radius: Pixels,
     ) -> Self {
-        if code_ranges.is_empty() {
+        if code_ranges.is_empty() && self.pills.is_empty() {
             return self;
         }
 
@@ -173,7 +197,7 @@ impl Inline {
             .icons
             .iter()
             .enumerate()
-            .map(|(count, (index, _))| index - count * LINK_ICON_SPACE.len())
+            .map(|(count, icon)| icon.start - count * LINK_ICON_SPACE.len())
             .collect();
         for range in &mut code_ranges {
             range.start +=
@@ -182,6 +206,7 @@ impl Inline {
                 icon_starts.partition_point(|&index| index < range.end) * LINK_ICON_SPACE.len();
         }
 
+        code_ranges.extend(self.pills.iter().map(|(range, _)| range.clone()));
         code_ranges.sort_unstable_by_key(|range| range.start);
         let mut code_edges: Vec<usize> = Vec::new();
         for range in code_ranges {
@@ -216,18 +241,21 @@ impl Inline {
                 .map(|(range, link)| (display_range(range), link.clone()))
                 .collect(),
         );
+        for (range, _) in &mut self.pills {
+            *range = display_range(range);
+        }
         for (range, _) in &mut self.highlights {
             *range = display_range(range);
         }
-        for (index, _) in &mut self.icons {
-            *index += code_edges.partition_point(|&edge| edge <= *index) * CODE_PADDING.len();
+        for icon in &mut self.icons {
+            icon.start += code_edges.partition_point(|&edge| edge <= icon.start) * CODE_PADDING.len();
         }
         self.code_background = Some((background, radius));
 
         self
     }
 
-    fn paint_code_backgrounds(&self, layout: &TextLayout, window: &mut Window) {
+    fn paint_code_backgrounds(&self, layout: &TextLayout, window: &mut Window, cx: &App) {
         let Some((color, radius)) = self.code_background else {
             return;
         };
@@ -236,6 +264,11 @@ impl Inline {
         let align = window.text_style().text_align;
         for padding in self.code_padding.chunks_exact(2) {
             let code = padding[0].start..padding[1].end;
+            let color = if self.pills.iter().any(|(range, _)| range.start == padding[0].end) {
+                cx.theme().muted_foreground.opacity(0.20)
+            } else {
+                color
+            };
             let mut line_start = self.text[..code.start].rfind('\n').map_or(0, |ix| ix + 1);
             while line_start < code.end {
                 let (Some(line), Some(origin)) = (
@@ -521,7 +554,7 @@ impl Element for Inline {
             .as_ref()
             .and_then(|preview| preview.on_layout)
         {
-            for (range, link) in self.links.iter() {
+            for (range, link) in self.links.iter().chain(&self.pills) {
                 if let (Some(start), Some(end)) = (
                     layout.position_for_index(range.start),
                     layout.position_for_index(range.end),
@@ -574,16 +607,16 @@ impl Element for Inline {
         let mut state = self.state.lock().unwrap();
 
         let text_layout = self.styled_text.layout().clone();
-        self.paint_code_backgrounds(&text_layout, window);
+        self.paint_code_backgrounds(&text_layout, window, cx);
         self.styled_text
             .paint(global_id, None, bounds, &mut (), &mut (), window, cx);
 
         let line_height = text_layout.line_height();
-        for (index, icon) in &self.icons {
+        for icon in &self.icons {
             if let (Some(start), Some(end), Some(line)) = (
-                text_layout.position_for_index(*index),
-                text_layout.position_for_index(*index + LINK_ICON_SPACE.len()),
-                text_layout.line_layout_for_index(*index),
+                text_layout.position_for_index(icon.start),
+                text_layout.position_for_index(icon.start + LINK_ICON_SPACE.len()),
+                text_layout.line_layout_for_index(icon.start),
             ) {
                 let shaped = &line.unwrapped_layout;
                 let size = (end.x - start.x - px(2.)).min(shaped.font_size);
@@ -595,9 +628,9 @@ impl Element for Inline {
                     let origin = start + point(px(0.), baseline - (cap_height + size) / 2.);
                     let _ = window.paint_svg(
                         Bounds::new(origin, gpui::size(size, size)),
-                        icon.clone().path(),
+                        icon.icon.clone().path(),
                         Default::default(),
-                        cx.theme().link,
+                        if icon.pill { cx.theme().muted_foreground } else { cx.theme().link },
                         cx,
                     );
                 }

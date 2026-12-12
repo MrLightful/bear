@@ -411,7 +411,7 @@ impl Desktop {
         }
         match process.message.filter(|text| !text.trim().is_empty()) {
             Some(text) => {
-                let message = markdown_view::Markdown::new(text).render(
+                let message = markdown_view::Markdown::message(text).render(
                     process.id.element_id().to_string(),
                     text,
                     None,

@@ -13,6 +13,7 @@ pub(super) enum Composer {
     Starter,
     Main,
     SideChat,
+    Editor(&'static str),
 }
 
 const LIMIT: usize = 6;
@@ -244,14 +245,33 @@ fn project_paths(repositories: &[PathBuf]) -> anyhow::Result<Vec<PathMatch>> {
     Ok(matches)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReferenceKind {
+    File,
+    Skill,
+    PullRequest,
+}
+
+impl ReferenceKind {
+    fn icon(self) -> IconName {
+        match self {
+            Self::File => IconName::File,
+            Self::Skill => IconName::BookOpen,
+            Self::PullRequest => IconName::GitHub,
+        }
+    }
+}
+
+const PILL_SCHEME: &str = "bear-pill:";
+
 pub(super) struct ComposerReference {
     pub range: std::ops::Range<usize>,
     pub label: String,
-    pub icon: IconName,
+    kind: ReferenceKind,
     provider_text: String,
 }
 
-pub(super) fn composer_references(text: &str) -> Vec<ComposerReference> {
+fn reserved_references(text: &str) -> Vec<ComposerReference> {
     use percent_encoding::percent_decode_str;
 
     // The reserved destinations distinguish picker references from ordinary Markdown.
@@ -261,7 +281,7 @@ pub(super) fn composer_references(text: &str) -> Vec<ComposerReference> {
         let Some((destination, _)) = text[delimiter + 2..].split_once(')') else {
             continue;
         };
-        let (marker, label, icon, provider_text) =
+        let (marker, label, kind, provider_text) =
             if let Some(path) = destination.strip_prefix("bear-file:") {
                 let Ok(decoded) = percent_decode_str(path).decode_utf8() else {
                     continue;
@@ -273,7 +293,7 @@ pub(super) fn composer_references(text: &str) -> Vec<ComposerReference> {
                 (
                     entry.reference(),
                     format!("@{}", entry.name),
-                    IconName::File,
+                    ReferenceKind::File,
                     format!("[{label}]({path})"),
                 )
             } else if let Some((name, path)) = destination
@@ -297,14 +317,19 @@ pub(super) fn composer_references(text: &str) -> Vec<ComposerReference> {
                 (
                     skill_reference(&name, &path),
                     format!("/{name}"),
-                    IconName::BookOpen,
+                    ReferenceKind::Skill,
                     provider_text,
                 )
             } else if let Some(target) = destination.strip_prefix("bear-pr:") {
                 let Some(pr) = pull_requests::Reference::parse(target) else {
                     continue;
                 };
-                (pr.marker(), pr.label(), IconName::GitHub, pr.markdown())
+                (
+                    pr.marker(),
+                    pr.label(),
+                    ReferenceKind::PullRequest,
+                    pr.markdown(),
+                )
             } else {
                 continue;
             };
@@ -320,10 +345,230 @@ pub(super) fn composer_references(text: &str) -> Vec<ComposerReference> {
             references.push(ComposerReference {
                 range: start..end,
                 label,
-                icon,
+                kind,
                 provider_text,
             });
         }
+    }
+    references
+}
+
+impl ComposerReference {
+    pub(super) fn icon(&self) -> IconName {
+        self.kind.icon()
+    }
+
+    pub(super) fn pill_markdown(&self) -> String {
+        let kind = match self.kind {
+            ReferenceKind::File => "file",
+            ReferenceKind::Skill => "skill",
+            ReferenceKind::PullRequest => unreachable!("PRs use their own links"),
+        };
+        format!(
+            "[{}]({PILL_SCHEME}{kind}:{})",
+            super::markdown_view::escape_markdown(&self.label),
+            encode_path(&self.label),
+        )
+    }
+}
+
+fn pill_parts(url: &str) -> Option<(ReferenceKind, &str)> {
+    let (kind, label) = url.strip_prefix(PILL_SCHEME)?.split_once(':')?;
+    let kind = match kind {
+        "file" => ReferenceKind::File,
+        "skill" => ReferenceKind::Skill,
+        _ => return None,
+    };
+    Some((kind, label))
+}
+
+pub(super) fn pill_icon(url: &str) -> Option<IconName> {
+    pill_parts(url).map(|(kind, _)| kind.icon())
+}
+
+#[cfg(all(feature = "qualification", target_os = "macos"))]
+pub(super) fn pill_label(url: &str) -> Option<std::borrow::Cow<'_, str>> {
+    let (_, label) = pill_parts(url)?;
+    percent_encoding::percent_decode_str(label)
+        .decode_utf8()
+        .ok()
+}
+
+pub(super) fn mention_references(text: &str) -> Vec<ComposerReference> {
+    let mut references = reserved_references(text);
+    references.retain(|reference| reference.kind != ReferenceKind::PullRequest);
+    extend_native_mentions(text, &mut references);
+    references
+}
+
+#[cfg(unix)]
+pub(crate) fn contains_mention_links(text: &str) -> bool {
+    text.contains("[@") || text.contains("[$") || text.contains("](bear-skill:")
+}
+
+pub(super) fn explicit_mention(raw: &str) -> Option<ComposerReference> {
+    if !["[@", "[$", "[/"]
+        .iter()
+        .any(|prefix| raw.starts_with(prefix))
+    {
+        return None;
+    }
+    mention_references(raw)
+        .into_iter()
+        .find(|reference| reference.range == (0..raw.len()))
+}
+
+fn is_unescaped_link(text: &str, start: usize) -> bool {
+    let prefix = &text.as_bytes()[..start];
+    !prefix.ends_with(b"!")
+        && prefix
+            .iter()
+            .rev()
+            .take_while(|&&byte| byte == b'\\')
+            .count()
+            .is_multiple_of(2)
+}
+
+fn bare_skill_name(source: &str) -> &str {
+    source
+        .split(|ch: char| !ch.is_alphanumeric() && !matches!(ch, '-' | '_' | '.' | ':'))
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(['.', ':'])
+}
+
+fn is_bare_skill_name(name: &str) -> bool {
+    // Dollar amounts and conventional shell constants are common in prose.
+    name.chars().any(char::is_lowercase)
+        || name.contains(['-', '.', ':']) && name.chars().any(char::is_alphabetic)
+}
+
+fn extend_native_mentions(text: &str, references: &mut Vec<ComposerReference>) {
+    // History contains the provider forms. Match the exact file label and
+    // destination emitted by the picker, and the native Codex skill syntax.
+    for (delimiter, _) in text.match_indices("](") {
+        let Some((destination, _)) = text[delimiter + 2..].split_once(')') else {
+            break;
+        };
+        let end = delimiter + destination.len() + 3;
+        if Path::new(destination)
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("SKILL.md"))
+            && valid_skill_path(destination)
+            && let Some(start) = text[..delimiter].rfind("[$")
+            && is_unescaped_link(text, start)
+            && let Some(name) = text
+                .get(start + 2..delimiter)
+                .filter(|name| valid_skill_name(name))
+        {
+            references.push(ComposerReference {
+                range: start..end,
+                label: format!("/{name}"),
+                kind: ReferenceKind::Skill,
+                provider_text: text[start..end].to_owned(),
+            });
+        } else if !destination.is_empty()
+            && let Ok(path) = percent_encoding::percent_decode_str(destination).decode_utf8()
+            && encode_path(&path) == destination
+            && let Some(entry) = PathMatch::new(Path::new(path.as_ref()), false)
+        {
+            let label = escape_label(&entry.name);
+            for prefix in ["[@", "["] {
+                let Some(start) = delimiter.checked_sub(prefix.len() + label.len()) else {
+                    continue;
+                };
+                if is_unescaped_link(text, start)
+                    && text
+                        .get(start..delimiter)
+                        .is_some_and(|raw| raw.strip_prefix(prefix) == Some(&label))
+                {
+                    references.push(ComposerReference {
+                        range: start..end,
+                        label: format!("@{}", entry.name),
+                        kind: ReferenceKind::File,
+                        provider_text: text[start..end].to_owned(),
+                    });
+                    break;
+                }
+            }
+        }
+    }
+    // Markdown's text nodes exclude code and link destinations.
+    // Restrict bare names to skill slugs so prices and shell variables stay text.
+    if text.contains('$')
+        && let Ok(root) = markdown::to_mdast(text, &markdown::ParseOptions::gfm())
+    {
+        fn skills(node: &markdown::mdast::Node, text: &str, out: &mut Vec<ComposerReference>) {
+            use markdown::mdast::Node;
+            match node {
+                Node::Text(node) => {
+                    let Some(pos) = node.position.as_ref() else {
+                        return;
+                    };
+                    let source = &text[pos.start.offset..pos.end.offset];
+                    for (offset, _) in source.match_indices('$') {
+                        let start = pos.start.offset + offset;
+                        if text[..start].ends_with(|ch: char| {
+                            ch.is_alphanumeric() || matches!(ch, '$' | '\\' | '_')
+                        }) {
+                            continue;
+                        }
+                        let name = bare_skill_name(&source[offset + 1..]);
+                        if !is_bare_skill_name(name) {
+                            continue;
+                        }
+                        let end = start + 1 + name.len();
+                        if text[end..].starts_with('$') {
+                            continue;
+                        }
+                        out.push(ComposerReference {
+                            range: start..end,
+                            label: format!("/{name}"),
+                            kind: ReferenceKind::Skill,
+                            provider_text: text[start..end].to_owned(),
+                        });
+                    }
+                }
+                Node::Link(_) | Node::LinkReference(_) => {}
+                _ => {
+                    if let Some(children) = node.children() {
+                        for child in children {
+                            skills(child, text, out);
+                        }
+                    }
+                }
+            }
+        }
+        skills(&root, text, references);
+    }
+    references.sort_by_key(|reference| {
+        (
+            reference.range.start,
+            std::cmp::Reverse(reference.range.end),
+        )
+    });
+    let mut end = 0;
+    references.retain(|reference| {
+        if reference.range.start < end {
+            return false;
+        }
+        end = reference.range.end;
+        true
+    });
+}
+
+pub(super) fn composer_references(
+    text: &str,
+    history: bool,
+    include_prs: bool,
+) -> Vec<ComposerReference> {
+    let mut references = reserved_references(text);
+    if history {
+        extend_native_mentions(text, &mut references);
+    }
+    if !include_prs {
+        references.retain(|reference| reference.kind != ReferenceKind::PullRequest);
+        return references;
     }
     for (range, label) in pull_requests::pasted_references(text) {
         if references
@@ -334,7 +579,7 @@ pub(super) fn composer_references(text: &str) -> Vec<ComposerReference> {
                 provider_text: text[range.clone()].to_owned(),
                 range,
                 label,
-                icon: IconName::GitHub,
+                kind: ReferenceKind::PullRequest,
             });
         }
     }
@@ -343,7 +588,7 @@ pub(super) fn composer_references(text: &str) -> Vec<ComposerReference> {
 }
 
 pub(super) fn provider_text(text: &str) -> std::borrow::Cow<'_, str> {
-    let references = composer_references(text);
+    let references = reserved_references(text);
     if references.is_empty() {
         return text.into();
     }
@@ -468,7 +713,17 @@ fn skill_choice(skill: &ProviderSkill, ambiguous: bool) -> Option<Choice> {
         (detail, path)
     } else {
         let detail = skill.description.as_ref().or(skill.scope.as_ref());
-        (detail.cloned().unwrap_or_default(), "")
+        let path = if bare_skill_name(&skill.name) == skill.name && is_bare_skill_name(&skill.name)
+        {
+            ""
+        } else {
+            skill
+                .path
+                .to_str()
+                .filter(|path| valid_skill_path(path))
+                .unwrap_or_default()
+        };
+        (detail.cloned().unwrap_or_default(), path)
     };
     let replacement = format!("{} ", skill_reference(&skill.name, path));
     Some(Choice {
@@ -543,6 +798,7 @@ impl Menu {
 #[derive(Default)]
 pub(super) struct Suggestions {
     menu: Option<Menu>,
+    owner: Option<EntityId>,
     dismissed: Option<Trigger>,
 }
 
@@ -593,9 +849,18 @@ impl Desktop {
     }
 
     pub(super) fn composer_is_active(&self, input: &Entity<InputState>) -> bool {
+        if self.backlog.open {
+            return self.backlog_draft_for(input).is_some();
+        }
         self.local_workspace_visible()
             && if let Some(thread) = &self.current {
-                input == &self.prompt && self.workspaces[&thread.id].documents.active().is_none()
+                let workspace = &self.workspaces[&thread.id];
+                (input == &self.prompt && workspace.documents.active().is_none())
+                    || workspace.queue.edits_input(input.entity_id())
+                    || workspace
+                        .side_chats
+                        .active()
+                        .is_some_and(|side| &side.draft == input)
             } else {
                 !self.launch_setup && self.launching.is_none() && input == &self.starter
             }
@@ -608,6 +873,7 @@ impl Desktop {
         cx: &mut App,
     ) -> Option<Trigger> {
         let main_composer = input == &self.prompt;
+        let starter = self.starter.entity_id();
         input.update(cx, |input, cx| {
             if !input.focus_handle(cx).is_focused(window)
                 || input.marked_text_range(window, cx).is_some()
@@ -617,7 +883,9 @@ impl Desktop {
             {
                 return None;
             }
-            Trigger::at(&input.value(), input.cursor(), main_composer)
+            Trigger::at(&input.value(), input.cursor(), main_composer).filter(|trigger| {
+                trigger.kind != Kind::PullRequests || main_composer || cx.entity_id() == starter
+            })
         })
     }
 
@@ -629,6 +897,16 @@ impl Desktop {
     ) {
         if !self.composer_is_active(input) {
             return;
+        }
+        let owner = input.entity_id();
+        if self.suggestions.owner != Some(owner) {
+            if !input.focus_handle(cx).is_focused(window) {
+                return;
+            }
+            self.suggestions = Suggestions {
+                owner: Some(owner),
+                ..Default::default()
+            };
         }
         let Some(trigger) = self.trigger(input, window, cx) else {
             self.suggestions.dismissed = None;
@@ -654,7 +932,11 @@ impl Desktop {
             }
             return;
         }
-        let (instance, checkout) = self.model_source(cx);
+        let draft = self.backlog_draft_for(input);
+        let (instance, checkout) = draft.map_or_else(
+            || self.model_source(cx),
+            |draft| (draft.instance.clone(), draft.checkout.clone()),
+        );
         let mut menu = Menu {
             selected: 0,
             choices: Vec::new(),
@@ -703,23 +985,36 @@ impl Desktop {
             });
             let job = pull_requests::AbortOnDrop(job);
             menu.load(async move { job.result().await.ok() }, cx);
-        } else if menu.trigger.kind == Kind::Paths && checkout.as_os_str().is_empty() {
+        } else if menu.trigger.kind == Kind::Paths
+            && checkout.as_os_str().is_empty()
+            && draft.is_none_or(|draft| draft.repositories.is_empty())
+        {
             menu.catalog = Err("Choose a checkout to search paths");
         } else {
             let kind = menu.trigger.kind;
-            let starter = self.current.is_none();
-            let repositories = self
-                .launch_project(cx)
-                .filter(|project| starter && !project.repositories.is_empty())
-                .map(|project| project.checkouts().cloned().collect::<Vec<_>>())
-                .unwrap_or_default();
-            let mode = self.launch_workspace.requested_mode();
+            let starter = input == &self.starter || draft.is_some();
+            let repositories = draft.map_or_else(
+                || {
+                    self.launch_project(cx)
+                        .filter(|project| starter && !project.repositories.is_empty())
+                        .map(|project| project.checkouts().cloned().collect::<Vec<_>>())
+                        .unwrap_or_default()
+                },
+                |draft| draft.repositories.clone(),
+            );
+            let mode = draft.map_or_else(
+                || self.launch_workspace.requested_mode(),
+                |draft| draft.workspace_mode,
+            );
             let worktree = starter && mode == WorkspaceMode::Worktree;
-            let selected = self
-                .launch_workspace
-                .selected_branch(mode)
-                .filter(|_| starter)
-                .map(|branch| branch.reference.clone());
+            let selected = if let Some(draft) = draft {
+                draft.selected_branch.as_ref()
+            } else {
+                self.launch_workspace
+                    .selected_branch(mode)
+                    .filter(|_| starter)
+            }
+            .map(|branch| branch.reference.clone());
             let state_dir = self.selection_file.parent().unwrap().to_owned();
             let runtime = self.runtime.clone();
             let job = cx.background_spawn(async move {
@@ -798,7 +1093,8 @@ impl Desktop {
                 choice.replacement.clone()
             }
         };
-        if !self.composer_is_active(input)
+        if self.suggestions.owner != Some(input.entity_id())
+            || !self.composer_is_active(input)
             || self.trigger(input, window, cx).as_ref() != Some(&menu.trigger)
         {
             return false;
@@ -840,6 +1136,7 @@ impl Desktop {
                 self.report(result, cx);
             }
             Composer::SideChat => self.submit_side_chat(window, cx),
+            Composer::Editor(_) => {}
         }
     }
 
@@ -854,10 +1151,12 @@ impl Desktop {
             Composer::Starter => "First message",
             Composer::Main => "Message",
             Composer::SideChat => "Side chat message",
+            Composer::Editor(name) => name,
         };
+        let editor = matches!(composer, Composer::Editor(_));
         let shortcut = self.settings.read(cx).preferences().send_shortcut;
         let mut key_context = KeyContext::parse(COMPOSER_CONTEXT).expect("composer key context");
-        if shortcut == SendShortcut::CommandEnter {
+        if !editor && shortcut == SendShortcut::CommandEnter {
             key_context.add("command_to_send");
         }
         let field = div()
@@ -871,13 +1170,11 @@ impl Desktop {
                     }
                     let side_chat_command = composer == Composer::Main
                         && side_chat::command_prompt(&input.read(cx).value()).is_some();
-                    if composer != Composer::SideChat
-                        && !side_chat_command
-                        && view.accept_suggestion(&input, None, window, cx)
-                    {
+                    if !side_chat_command && view.accept_suggestion(&input, None, window, cx) {
                         return;
                     }
-                    if shortcut == SendShortcut::Enter
+                    if !editor
+                        && shortcut == SendShortcut::Enter
                         && input.update(cx, |input, cx| {
                             input.marked_text_range(window, cx).is_none()
                         })
@@ -890,7 +1187,8 @@ impl Desktop {
             .capture_action({
                 let input = input.clone();
                 cx.listener(move |view, _: &crate::SendMessage, window, cx| {
-                    if input.focus_handle(cx).is_focused(window)
+                    if !editor
+                        && input.focus_handle(cx).is_focused(window)
                         && input.update(cx, |input, cx| {
                             input.marked_text_range(window, cx).is_none()
                         })
@@ -900,16 +1198,23 @@ impl Desktop {
                     }
                 })
             });
-        if composer == Composer::SideChat {
-            return field.child(control!(_name, Input::new(input).appearance(false)));
-        }
         let mut field = field
             .capture_action({
                 let input = input.clone();
                 cx.listener(move |view, _: &gpui_component::input::Paste, window, cx| {
-                    if input.focus_handle(cx).is_focused(window)
-                        && view.paste_attachments(&input, window, cx)
-                    {
+                    if !input.focus_handle(cx).is_focused(window) {
+                        return;
+                    }
+                    let handled = if matches!(composer, Composer::Starter | Composer::Main) {
+                        view.paste_attachments(&input, window, cx)
+                    } else {
+                        cx.read_from_clipboard()
+                            .and_then(|clipboard| clipboard.text())
+                            .is_some_and(|text| {
+                                view.replace_partial_pill_selection(&input, Some(&text), window, cx)
+                            })
+                    };
+                    if handled {
                         cx.stop_propagation();
                     }
                 })
@@ -1003,10 +1308,11 @@ impl Desktop {
             .child(control!(
                 _name,
                 Input::new(input)
-                    .appearance(false)
+                    .appearance(editor)
                     .inline_elements(self.composer_pills(input, window, cx))
             ));
-        if input.read(cx).text().len() == 0 && !input.focus_handle(cx).is_focused(window) {
+        if !editor && input.read(cx).text().len() == 0 && !input.focus_handle(cx).is_focused(window)
+        {
             let shortcut = window
                 .highest_precedence_binding_for_action(&crate::FocusMessage)
                 .and_then(|binding| {
@@ -1025,7 +1331,10 @@ impl Desktop {
                 )
             });
         }
-        let Some(menu) = &self.suggestions.menu else {
+        let Some(menu) = self.suggestions.menu.as_ref().filter(|_| {
+            self.suggestions.owner == Some(input.entity_id())
+                && input.focus_handle(cx).is_focused(window)
+        }) else {
             return field;
         };
         let mut popup = v_flex()
@@ -1144,6 +1453,97 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::{Menu, Trigger};
+
+    fn skill_fixture_path() -> &'static str {
+        if cfg!(windows) {
+            r"C:\some user directory\SKILL.md"
+        } else {
+            "/some user directory/SKILL.md"
+        }
+    }
+
+    #[test]
+    fn mentions_round_trip_through_provider_syntax() {
+        use super::{
+            PathMatch, composer_references, mention_references, provider_text, skill_reference,
+        };
+        use std::path::Path;
+
+        let path = PathMatch::new(Path::new("docs/Sétup (local) [v2].md"), false).unwrap();
+        let draft = format!(
+            "🛠 Use {} with {}, then {}.",
+            skill_reference("lint.guide", ""),
+            path.reference(),
+            skill_reference("shared-skill", skill_fixture_path()),
+        );
+        let labels = ["/lint.guide", "@Sétup (local) [v2].md", "/shared-skill"];
+        for (references, text) in [
+            (composer_references(&draft, false, true), draft.as_str()),
+            (
+                mention_references(&provider_text(&draft)),
+                provider_text(&draft).as_ref(),
+            ),
+        ] {
+            assert_eq!(
+                references
+                    .iter()
+                    .map(|reference| reference.label.as_str())
+                    .collect::<Vec<_>>(),
+                labels
+            );
+            assert!(
+                references
+                    .iter()
+                    .all(|reference| text.is_char_boundary(reference.range.start)
+                        && text.is_char_boundary(reference.range.end))
+            );
+        }
+        assert_eq!(
+            provider_text(&draft),
+            format!(
+                r"🛠 Use $lint.guide with [Sétup (local) \[v2\].md](docs/S%C3%A9tup%20%28local%29%20%5Bv2%5D.md), then [$shared-skill]({}).",
+                skill_fixture_path()
+            )
+        );
+    }
+
+    #[test]
+    fn composer_keeps_ordinary_markdown_and_mentions_use_complete_names() {
+        use super::{composer_references, mention_references};
+
+        assert!(composer_references("[README.md](README.md) and `$guide`", false, true).is_empty());
+        let text = "Use $lint.guide. Budget $40, keep $HOME and `$local`, and see [$link](https://example.com).";
+        let references = mention_references(text);
+        assert_eq!(references.len(), 1);
+        assert_eq!(references[0].label, "/lint.guide");
+        assert_eq!(&text[references[0].range.clone()], "$lint.guide");
+    }
+
+    #[test]
+    fn skill_names_round_trip_with_case_and_native_paths() {
+        use super::{mention_references, provider_text, skill_choice};
+        use huggler::ProviderSkill;
+
+        for name in ["Build-Guide", "3d-tools", "PDF", "review+format"] {
+            let skill = ProviderSkill {
+                name: name.into(),
+                path: skill_fixture_path().into(),
+                description: None,
+                scope: None,
+            };
+            let choice = skill_choice(&skill, false).unwrap();
+            let native = provider_text(&choice.replacement);
+            let mentions = mention_references(&native);
+            assert_eq!(mentions.len(), 1, "{native}");
+            assert_eq!(mentions[0].label, format!("/{name}"));
+        }
+    }
+
+    #[test]
+    fn escaped_links_and_images_stay_literal_in_history() {
+        let source = r"Example \[README.md](README.md) and ![preview.png](preview.png)";
+        assert!(super::mention_references(source).is_empty());
+    }
 
     #[test]
     fn side_chat_suggestions_match_the_leading_command_without_provider_skills() {

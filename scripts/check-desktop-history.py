@@ -118,6 +118,8 @@ def check_stash(executable, checkout, env):
 
 def check_side_chat(executable, checkout, env):
     state = checkout / "side-chat-state"
+    (checkout / "side-notes.txt").touch()
+    env = dict(env, HUGGLER_CODEX=str(ROOT / "tests/fixtures/context-provider.py"))
     run_window(executable, state, [
         {"resize": [1120, 740]}, *launch_thread(checkout, "Side chat history"),
         {"see": "Hide overview"}, {"absent": "New side chat"},
@@ -134,6 +136,11 @@ def check_side_chat(executable, checkout, env):
         {"type": "Line two"}, {"key": "shift-enter"}, {"type": "Line three"},
         {"above": ["Send side message", "Hide bottom panel"]},
         {"above": ["Overview tab", "Switch side chat"]},
+        {"click": "Side chat message"}, {"key": "cmd-a"}, {"type": "Review @side-notes"},
+        {"see": "suggestion/side-notes.txt"}, {"key": "enter"}, {"see": "Remove @side-notes.txt"},
+        {"type": "with /build"}, {"see": "suggestion//build-guide"}, {"key": "enter"},
+        {"see": "Remove /build-guide"}, {"click": "Send side message"},
+        {"see": "Mention/@side-notes.txt"}, {"see": "Mention//build-guide"},
     ], env)
 
 

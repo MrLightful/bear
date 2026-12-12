@@ -14,6 +14,8 @@ def check(executable, root, screenshots=None):
     checkout = root / "project"
     state = root / "state"
     subprocess.run(["git", "init", "-qb", "main", checkout], check=True)
+    (checkout / "review.md").touch()
+    subprocess.run(["git", "-C", checkout, "add", "review.md"], check=True)
     subprocess.run([
         "git", "-C", checkout, "-c", "user.name=Fixture",
         "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false",
@@ -58,18 +60,22 @@ def check(executable, root, screenshots=None):
         {"click": "Fast mode off"}, {"key": "escape"},
         {"click": "First message"}, {"type": "/build"},
         {"see": "suggestion//build-guide"}, {"key": "enter"}, {"see": "Remove /build-guide"},
-        {"type": "Review the attached notes."},
+        {"type": "Review @review"}, {"see": "suggestion/review.md"}, {"key": "enter"},
+        {"see": "Remove @review.md"}, {"type": "with the attached notes."},
         {"next_file_selection": [str(attachment)]}, {"click": "Attach files"},
         {"key": "cmd-a"}, {"key": "cmd-c"}, {"clipboard_contains": marker},
         *capture("composer"), {"click": "Save to Backlog"}, {"see": send},
+        {"see": "Mention//build-guide"}, {"see": "Mention/@review.md"},
         {"absent": f"thread/{title}"},
         {"above": [prompt_preview, edit]}, {"absent": title_field},
         {"absent": details_panel}, {"click": details}, {"see": details_panel},
         {"see": title_field},
         *capture("details"),
         {"click": details}, {"absent": details_panel},
-        {"click": edit}, {"absent": send},
+        {"click": edit}, {"absent": send}, {"see": "Remove /build-guide"}, {"see": "Remove @review.md"},
         {"above": ["Draft message", "Conversation title (optional)"]}, *capture("edit"),
+        {"click": "Draft message"}, {"key": "cmd-right"}, {"type": " @review"},
+        {"see": "suggestion/review.md"}, {"key": "enter"}, {"see": "Remove @review.md"},
         {"click": "Cancel draft edit"}, {"see": send}, {"click": edit},
         {"click": "Draft message"}, {"key": "cmd-a"}, {"type": long_prompt},
         {"click": "Save draft changes"}, {"max_height": [prompt_preview, 90]},
@@ -127,7 +133,7 @@ def check(executable, root, screenshots=None):
     draft_path.write_bytes(saved_draft)
     run_window(executable, state, [
         {"click": "Backlog"}, {"click": send},
-        {"see": f"Ready/{title}/Completed"},
+        {"see": f"Ready/{title}/Completed"}, {"see": "Mention//build-guide"},
         {"click": "Backlog"}, {"absent": send}, {"see": "Create a draft"},
         *capture("empty"),
     ], env)

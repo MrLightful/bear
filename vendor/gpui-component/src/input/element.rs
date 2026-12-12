@@ -709,7 +709,11 @@ impl TextElement {
             for range in &line_item.wrapped_lines {
                 let line_runs = runs_for_range(runs, offset, range);
                 let sub_line = &line[range.clone()];
-                let elements = inline_element::matches(sub_line, &text_wrapper.inline_elements);
+                let elements = inline_element::matches(
+                    sub_line,
+                    visible_range_offset.start + offset + range.start,
+                    &text_wrapper.inline_elements,
+                );
                 if elements.is_empty() {
                     let line_runs = if bg_segments.is_empty() {
                         line_runs
