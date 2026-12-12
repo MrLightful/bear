@@ -2719,11 +2719,13 @@ impl Render for Desktop {
                                 .p_3()
                                 .gap_3()
                                 .child(
-                                    h_flex()
-                                        .h_7()
-                                        .gap_2()
-                                        .child(IconName::Inbox)
-                                        .child(label("Bear")),
+                                    h_flex().h_7().justify_center().child(
+                                        svg()
+                                            .path("icons/bear-wordmark.svg")
+                                            .w(rems(5.25))
+                                            .h_6()
+                                            .text_color(cx.theme().foreground),
+                                    ),
                                 )
                                 .child(
                                     v_flex()

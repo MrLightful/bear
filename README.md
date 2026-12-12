@@ -1,4 +1,6 @@
-# Bear
+<h1 align="center">
+  <img src="assets/icons/bear-wordmark.svg" width="154" height="44" alt="BEAR">
+</h1>
 
 Bear is an opinionated coding agent orchestration app. It doesn't innovate. It brings my favorite features from other tools together in one simple app. **Bare** minimum that I need.
 
