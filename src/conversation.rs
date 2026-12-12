@@ -2722,19 +2722,13 @@ impl Render for Desktop {
                                 .p_3()
                                 .gap_3()
                                 .child(
-                                    h_flex()
-                                        .h_7()
-                                        .justify_center()
-                                        .gap_1p5()
-                                        .text_lg()
-                                        .font_weight(FontWeight::BOLD)
-                                        .child(
-                                            svg()
-                                                .path("icons/bear.svg")
-                                                .size_6()
-                                                .text_color(cx.theme().foreground),
-                                        )
-                                        .child("BEAR"),
+                                    h_flex().h_7().justify_center().child(
+                                        svg()
+                                            .path("icons/bear-wordmark.svg")
+                                            .w(rems(5.25))
+                                            .h_6()
+                                            .text_color(cx.theme().foreground),
+                                    ),
                                 )
                                 .child(
                                     v_flex()
