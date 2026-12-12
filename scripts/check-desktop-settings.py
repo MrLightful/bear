@@ -1,14 +1,28 @@
 #!/usr/bin/env python3
 """Drive native settings and verify their effects on new and existing conversations."""
+import argparse
 import json
 from pathlib import Path
 import sqlite3
 import stat
 import subprocess
-import sys
 import tempfile
 
 from desktop_check import ROOT, isolated_env, launch_thread, run_window
+
+
+def check_background_notifications(executable):
+    with tempfile.TemporaryDirectory(prefix="bear background notifications ") as directory:
+        root = Path(directory)
+        env = dict(isolated_env(root),
+                   HUGGLER_CODEX=str(ROOT / "tests/fixtures/context-provider.py"),
+                   HUGGLER_UI_SYSTEM_NOTIFICATIONS="1")
+        name = "Background completion notification check"
+        run_window(executable, root / "state", [
+            {"click": "First message"}, {"type": name}, {"click": "Send first message"},
+            {"see_background_notification": name},
+        ], env)
+    print("macOS delivered the completion notification while Bear was in the background")
 
 
 def check_general(executable, state, env):
@@ -16,6 +30,9 @@ def check_general(executable, state, env):
     general = [{"key": "cmd-,"}, {"click": "General"}]
     notification = "conversation-completed/Shortcut check"
     question_prompt = "ask one question"
+    state.mkdir()
+    prefs = state / "preferences.json"
+    prefs.write_text(json.dumps({"agentNotifications": False}))
     run_window(executable, state, [
         {"resize": [640, 440]}, *general,
         {"click": "⌘Enter"}, {"click": "Back to Settings"}, {"click": "Back to workspace"},
@@ -55,9 +72,8 @@ def check_general(executable, state, env):
         {"see": "You/Steered follow-up"}, {"absent": "Queued"},
         {"click": "Message"}, {"type": "Steered by shortcut"}, {"key": "cmd-enter"},
         {"see": "You/Steered by shortcut"}, {"absent": "Queued"},
-        {"click": "Dismiss questions"}, {"see": notification},
+        {"click": "Dismiss questions"}, {"see": f"Codex/reply {question_prompt}"}, {"absent": notification},
     ], env)
-    prefs = state / "preferences.json"
     saved = json.loads(prefs.read_text())
     assert {key: saved[key] for key in ("sendShortcut", "followUp", "agentNotifications", "keepAwake")} == {
         "sendShortcut": "commandEnter", "followUp": "steer", "agentNotifications": True, "keepAwake": True,
@@ -76,11 +92,17 @@ def check_general(executable, state, env):
             assert db.execute(
                 "SELECT status, started_at_ms FROM run WHERE id=?", (messages[index][1],),
             ).fetchone() == ("interrupted", None)
+    # Preferences from older installs may omit the notification setting.
+    del saved["agentNotifications"]
+    prefs.write_text(json.dumps(saved))
     run_window(executable, state, [
         {"absent": notification},
         {"click": "Message"}, {"type": "After relaunch"}, {"key": "enter"}, {"type": "Second line"},
-        {"key": "cmd-enter"}, {"see": "You/After relaunch\nSecond line"}, {"see": notification},
+        {"key": "cmd-enter"}, {"see": "You/After relaunch\nSecond line"},
+        {"see": "Codex/reply After relaunch\nSecond line"}, {"absent": notification},
+        *general, {"click": "Agent notifications"},
     ], env)
+    assert json.loads(prefs.read_text())["agentNotifications"] is False
 
 
 def check_generated_titles(executable, state, env):
@@ -558,8 +580,8 @@ exec "$MODEL_FIXTURE" "$@"
         {"absent": "environment-variable/FIXTURE_PROVIDER_VARIABLE"}, {"click": "Back to Settings"},
     ], env)
     assert json.loads((state / "preferences.json").read_text()) == {
-        "appearance": "system", "codexExecutable": None, "automaticWorktreeCleanup": False,
-            "autoSettleMergedPrs": True,
+        "appearance": "system", "agentNotifications": True, "codexExecutable": None,
+        "automaticWorktreeCleanup": False,
         "autoSettleMergedPrs": True,
     }
 
@@ -605,7 +627,8 @@ def check(executable):
             {"click": "Open conversation"}, {"see": "status/Ready"},
         ], env)
         saved = {
-            "appearance": "dark", "codexExecutable": str(fixture), "automaticWorktreeCleanup": False,
+            "appearance": "dark", "agentNotifications": True, "codexExecutable": str(fixture),
+            "automaticWorktreeCleanup": False,
             "autoSettleMergedPrs": True,
         }
         actual = json.loads(prefs.read_text())
@@ -668,7 +691,8 @@ exec /usr/bin/git "$@"
             {"see": "provider/codex"}, {"click": "Back to Settings"}, {"click": "Back to workspace"}, {"see": "Message"},
         ], env)
         assert json.loads(prefs.read_text()) == {
-            "appearance": "system", "codexExecutable": None, "automaticWorktreeCleanup": False,
+            "appearance": "system", "agentNotifications": True, "codexExecutable": None,
+            "automaticWorktreeCleanup": False,
             "autoSettleMergedPrs": True,
         }
         claude_env = {key: value for key, value in env.items() if key != "HUGGLER_CLAUDE_ACP"}
@@ -695,4 +719,12 @@ exec /usr/bin/git "$@"
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]).resolve())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("executable", type=Path)
+    parser.add_argument("--background-notifications", action="store_true",
+                        help="check Notification Center with an authorized, bundled qualification build")
+    args = parser.parse_args()
+    if args.background_notifications:
+        check_background_notifications(args.executable.resolve())
+    else:
+        check(args.executable.resolve())

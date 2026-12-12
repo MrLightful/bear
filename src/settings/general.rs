@@ -190,7 +190,11 @@ setting("Agent permissions",
 ], cx))
             .child(setting_section("Alerts & power", [
 setting("Agent notifications",
-                "Show an alert when a conversation completes.",
+                if cfg!(target_os = "macos") {
+                    "Show a macOS notification when a conversation finishes while Bear is in the background."
+                } else {
+                    "Available on macOS."
+                },
                 control!(
                     "Agent notifications",
                     toggle(
@@ -198,6 +202,7 @@ setting("Agent notifications",
                         "Agent notifications",
                         self.prefs.agent_notifications
                     )
+                    .disabled(!cfg!(target_os = "macos"))
                     .on_click(cx.listener(|view, _, _, cx| {
                         let mut prefs = view.prefs.clone();
                         prefs.agent_notifications = !prefs.agent_notifications;

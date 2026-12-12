@@ -53,11 +53,10 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use gpui_component::{
-    ActiveTheme, Disableable, Icon, IconName, Selectable, Sizable, WindowExt,
+    ActiveTheme, Disableable, Icon, IconName, Selectable, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
     input::{Input, InputEvent, InputState},
-    notification::Notification,
     v_flex,
 };
 use huggler::{
@@ -197,6 +196,7 @@ pub struct Desktop {
     sidebar_checkout_lookup: Option<Task<()>>,
     stash: thread_markers::ThreadMarkers,
     side_chat_requests: thread_markers::ThreadMarkers,
+    #[cfg(target_os = "macos")]
     agent_activity: agent_activity::AgentActivity,
     expanded_sections: HashMap<sidebar::Section, bool>,
     current: Option<ConversationDetail>,
@@ -285,6 +285,7 @@ impl Desktop {
         cx.observe(&settings, move |view, settings, cx| {
             let prefs = settings.read(cx).preferences();
             agent_instructions.set_prompt_suggestions(prefs.shows_prompt_suggestions());
+            #[cfg(target_os = "macos")]
             view.agent_activity.update_preferences(prefs, &view.threads);
             view.load_sidebar_checkouts(cx);
             if view.current.is_none() {
@@ -390,6 +391,7 @@ impl Desktop {
             sidebar_checkout_lookup: None,
             stash,
             side_chat_requests,
+            #[cfg(target_os = "macos")]
             agent_activity: agent_activity::AgentActivity::default(),
             expanded_sections: HashMap::new(),
             current: None,
@@ -493,6 +495,7 @@ impl Desktop {
         let restored = view.restore(window, cx);
         view.load_sidebar_checkouts(cx);
         view.watch_merged_prs(cx);
+        #[cfg(target_os = "macos")]
         view.agent_activity
             .update_preferences(view.settings.read(cx).preferences(), &view.threads);
         if let Ok(mut revision) = restored {
@@ -502,19 +505,16 @@ impl Desktop {
                     let result = runtime.wait_for_conversation_list(revision).await;
                     let done = result.is_err();
                     if view
-                        .update_in(cx, |view, window, cx| match result {
+                        .update_in(cx, |view, _, cx| match result {
                             Ok(list) => {
                                 revision = list.revision;
                                 view.archive.list_revision = revision;
                                 view.archive
                                     .optimistic_archives
                                     .retain(|_, confirmed| confirmed.is_none_or(|r| r > revision));
-                                view.agent_activity.update_threads(
-                                    &view.threads,
-                                    &list.threads,
-                                    window,
-                                    cx,
-                                );
+                                #[cfg(target_os = "macos")]
+                                view.agent_activity
+                                    .update_threads(&view.threads, &list.threads);
                                 for thread in &list.threads {
                                     if thread.status.is_some() {
                                         view.pending_first_messages.remove(&thread.id);
@@ -544,10 +544,7 @@ impl Desktop {
             ),
         ] {
             if let Some(error) = error {
-                window.defer(cx, move |window, cx| {
-                    window
-                        .push_notification(Notification::error(error.to_string()).title(title), cx);
-                });
+                view.report_error(format!("{title}. {error}"), cx);
             }
         }
         view
@@ -3104,7 +3101,6 @@ impl Render for Desktop {
                     cx.notify();
                 }),
             )
-            .children(gpui_component::Root::render_notification_layer(window, cx))
             .children(gpui_component::Root::render_dialog_layer(window, cx))
     }
 }

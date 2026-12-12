@@ -729,12 +729,11 @@ impl Desktop {
                     IconName::Inbox
                 })
                 .tooltip(stash_action)
-                .on_click(cx.listener(move |view, _, window, cx| {
+                .on_click(cx.listener(move |view, _, _, cx| {
                     cx.stop_propagation();
                     if let Err(error) = view.stash.set(&target, !stashed) {
-                        window.push_notification(
-                            Notification::error(format!("{name}: {error}"))
-                                .title(format!("Could not {}", stash_action.to_lowercase())),
+                        view.report_error(
+                            format!("Could not {} {name}. {error}", stash_action.to_lowercase()),
                             cx,
                         );
                     }

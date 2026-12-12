@@ -1,45 +1,36 @@
-use super::*;
-use gpui_component::{
-    WindowExt,
-    notification::{Notification, NotificationType},
-};
+#[cfg(target_os = "macos")]
+use super::{ConversationSummary, HashMap, Preferences};
 
+#[cfg(target_os = "macos")]
 #[derive(Default)]
 pub(super) struct AgentActivity {
     notifications: bool,
-    #[cfg(target_os = "macos")]
     keep_awake: bool,
-    #[cfg(target_os = "macos")]
     sleep_hold: Option<macos::SleepHold>,
 }
 
+#[cfg(target_os = "macos")]
 impl AgentActivity {
     pub(super) fn update_preferences(
         &mut self,
         prefs: &Preferences,
-        _threads: &[ConversationSummary],
+        threads: &[ConversationSummary],
     ) {
-        #[cfg(target_os = "macos")]
-        {
-            if prefs.agent_notifications && !self.notifications {
-                macos::authorize_notifications();
-            }
-            self.keep_awake = prefs.keep_awake;
-            self.update_sleep_hold(_threads);
+        if prefs.agent_notifications && !self.notifications {
+            macos::authorize_notifications();
         }
         self.notifications = prefs.agent_notifications;
+        self.keep_awake = prefs.keep_awake;
+        self.update_sleep_hold(threads);
     }
 
     pub(super) fn update_threads(
         &mut self,
         previous: &[ConversationSummary],
         threads: &[ConversationSummary],
-        window: &mut Window,
-        cx: &mut App,
     ) {
-        #[cfg(target_os = "macos")]
         self.update_sleep_hold(threads);
-        if !self.notifications {
+        if !self.notifications || macos::is_frontmost() {
             return;
         }
         let previous: HashMap<_, _> = previous
@@ -50,31 +41,12 @@ impl AgentActivity {
             let Some(run) = &thread.completed_run else {
                 continue;
             };
-            if previous.get(&thread.id).and_then(|run| run.as_ref()) == Some(run) {
-                continue;
+            if previous.get(&thread.id).and_then(|run| run.as_ref()) != Some(run) {
+                macos::notify_completed(&run.0, &thread.name);
             }
-            #[cfg(target_os = "macos")]
-            if !window.is_window_active()
-                && let Some(delivery) = macos::notify_completed(&run.0, &thread.name)
-            {
-                let notification = completion_notification(thread);
-                window
-                    .spawn(cx, async move |cx| {
-                        if !matches!(delivery.recv().await, Ok(true)) {
-                            let _ = cx.update(|window, cx| {
-                                window.push_notification(notification.autohide(false), cx);
-                            });
-                        }
-                    })
-                    .detach();
-                continue;
-            }
-            let autohide = window.is_window_active();
-            window.push_notification(completion_notification(thread).autohide(autohide), cx);
         }
     }
 
-    #[cfg(target_os = "macos")]
     fn update_sleep_hold(&mut self, threads: &[ConversationSummary]) {
         use huggler::RunStatus;
         let wanted = self.keep_awake
@@ -111,23 +83,6 @@ pub(super) fn native_child_status(status: huggler::NativeChildStatus) -> &'stati
     }
 }
 
-const COMPLETED: &str = "Conversation completed";
-
-fn completion_notification(thread: &ConversationSummary) -> Notification {
-    let name = SharedString::from(thread.name.clone());
-    Notification::new()
-        .with_type(NotificationType::Success)
-        .title(COMPLETED)
-        .id1::<AgentActivity>(SharedString::from(thread.id.0.clone()))
-        .content(move |_, _, _| {
-            control!(
-                format!("conversation-completed/{name}"),
-                div().text_sm().child(name.clone())
-            )
-            .into_any_element()
-        })
-}
-
 #[cfg(target_os = "macos")]
 mod macos {
     use block2::RcBlock;
@@ -135,20 +90,32 @@ mod macos {
         base::TCFType,
         string::{CFString, CFStringRef},
     };
+    use objc2_app_kit::NSRunningApplication;
     use objc2_foundation::{NSBundle, NSString};
     use objc2_user_notifications::{
-        UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest,
-        UNUserNotificationCenter,
+        UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent,
+        UNNotificationRequest, UNNotificationSettings, UNUserNotificationCenter,
     };
+    use std::ptr::NonNull;
 
-    fn has_bundle() -> bool {
-        // Notification Center requires an application bundle. The standalone
-        // executable uses the window's notification layer.
+    pub(super) fn is_frontmost() -> bool {
+        NSRunningApplication::currentApplication().isActive()
+    }
+
+    fn can_use_notification_center() -> bool {
+        #[cfg(feature = "qualification")]
+        if crate::qualification::scripted()
+            && !crate::qualification::checks_background_notifications()
+        {
+            // Keep system permission dialogs out of regular scripted checks.
+            return false;
+        }
+        // Notification Center requires an application bundle.
         NSBundle::mainBundle().bundleIdentifier().is_some()
     }
 
     pub(super) fn authorize_notifications() {
-        if has_bundle() {
+        if can_use_notification_center() {
             UNUserNotificationCenter::currentNotificationCenter()
                 .requestAuthorizationWithOptions_completionHandler(
                     UNAuthorizationOptions::Alert,
@@ -157,29 +124,33 @@ mod macos {
         }
     }
 
-    pub(super) fn notify_completed(run: &str, name: &str) -> Option<smol::channel::Receiver<bool>> {
-        if !has_bundle() {
-            return None;
+    pub(super) fn notify_completed(run: &str, name: &str) {
+        if !can_use_notification_center() {
+            return;
         }
         let center = UNUserNotificationCenter::currentNotificationCenter();
         let content = UNMutableNotificationContent::new();
-        content.setTitle(&NSString::from_str(super::COMPLETED));
+        content.setTitle(&NSString::from_str("Conversation completed"));
         content.setBody(&NSString::from_str(name));
         let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
             &NSString::from_str(run),
             &content,
             None,
         );
-        let (sender, receiver) = smol::channel::bounded(1);
-        center.addNotificationRequest_withCompletionHandler(
-            &request,
-            Some(&RcBlock::new(
-                move |error: *mut objc2_foundation::NSError| {
-                    let _ = sender.try_send(error.is_null());
-                },
-            )),
-        );
-        Some(receiver)
+        center.getNotificationSettingsWithCompletionHandler(&RcBlock::new(
+            move |settings: NonNull<UNNotificationSettings>| {
+                // The settings object is valid for the duration of this callback.
+                let settings = unsafe { settings.as_ref() };
+                let can_schedule = matches!(
+                    settings.authorizationStatus(),
+                    UNAuthorizationStatus::Authorized | UNAuthorizationStatus::Provisional
+                );
+                if can_schedule {
+                    UNUserNotificationCenter::currentNotificationCenter()
+                        .addNotificationRequest_withCompletionHandler(&request, None);
+                }
+            },
+        ));
     }
 
     const ASSERTION_LEVEL_ON: u32 = 255;

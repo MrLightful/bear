@@ -45,18 +45,18 @@ block2 = "0.6"
 core-foundation = "0.10"
 libc = "0.2"
 portable-pty = "0.9"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAccessibility", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAccessibility", "NSRunningApplication", "NSWorkspace"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFData"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGAffineTransform", "CGBitmapContext", "CGColorSpace", "CGContext", "CGDataProvider", "CGImage", "CGPDFDocument", "CGPDFPage"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSBundle", "NSString"] }
-objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNNotificationContent", "UNNotificationRequest", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 
 [target.'cfg(target_os = "macos")'.build-dependencies]
 bindgen = "0.71.1"
 sha2 = "0.10"
 
 [features]
-qualification = ["objc2-app-kit/NSApplication", "objc2-app-kit/NSEvent", "objc2-app-kit/NSGraphicsContext", "objc2-app-kit/NSResponder", "objc2-app-kit/NSWindow"]
+qualification = ["objc2-app-kit/NSApplication", "objc2-app-kit/NSEvent", "objc2-app-kit/NSGraphicsContext", "objc2-app-kit/NSResponder", "objc2-app-kit/NSWindow", "objc2-user-notifications/UNNotification"]
 
 [patch.crates-io]
 gpui-component = { path = "vendor/gpui-component" }

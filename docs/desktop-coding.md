@@ -150,7 +150,7 @@ If `~/.bear/userdata/huggler.sqlite3` is absent and an existing database is foun
 
 Choose **Settings** in the sidebar or press **⌘,**. On Linux and Windows, use Ctrl in place of ⌘ for desktop shortcuts.
 
-**General** controls how messages are sent. Select **⌘Enter** on macOS or **Ctrl+Enter** on Linux and Windows to use Enter for a new line. **Queue** holds follow-ups until the agent is ready. **Steer** sends text into eligible running Codex turns and queues other follow-ups. Turn on **Agent notifications** for completion alerts. On macOS, **Keep awake while agents run** prevents idle system sleep while agents work.
+**General** controls how messages are sent. Select **⌘Enter** on macOS or **Ctrl+Enter** on Linux and Windows to use Enter for a new line. **Queue** holds follow-ups until the agent is ready. **Steer** sends text into eligible running Codex turns and queues other follow-ups. **Agent notifications** are on by default. Allow Bear notifications in macOS System Settings to see banners while Bear is in the background. **Keep awake while agents run** prevents idle system sleep on macOS while agents work.
 
 **Providers** shows detected installations and configured servers. Select a card to see that provider’s settings below, or choose **Add provider** to set up another one. Use **Install** where available, or open **Custom executable** to set the path to an existing installation. Restart Bear after saving a custom path. Bear uses the CLI’s credentials. Follow the provider’s sign-in guide if needed, then choose **Refresh**.
 

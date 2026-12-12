@@ -81,7 +81,6 @@ pub struct Preferences {
     ask_for_agent_approval: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     generate_conversation_titles: Option<bool>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) agent_notifications: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) keep_awake: bool,
@@ -125,7 +124,7 @@ impl Default for Preferences {
             prompt_suggestions: None,
             ask_for_agent_approval: false,
             generate_conversation_titles: None,
-            agent_notifications: false,
+            agent_notifications: true,
             keep_awake: false,
             codex_executable: None,
             claude_agent_executable: None,
