@@ -10,6 +10,18 @@
 
 * Document how contributors should title pull requests and squash commits so Release Please can generate release notes. ([#105](https://github.com/MrLightful/bear/pull/105))
 
+## [0.3.0](https://github.com/MrLightful/bear/compare/v0.2.1...v0.3.0) (2026-12-12)
+
+
+### Features
+
+* **sidebar:** share the bear icon and BEAR wordmark with the README ([#109](https://github.com/MrLightful/bear/issues/109)) ([07f2b12](https://github.com/MrLightful/bear/commit/07f2b1284fc4db1684cb09f0889f638c0ef74b2d))
+
+
+### Bug Fixes
+
+* **notifications:** deliver macOS banners for background completions ([#107](https://github.com/MrLightful/bear/issues/107)) ([6a04f9b](https://github.com/MrLightful/bear/commit/6a04f9b3d00a985c7da83ff81fbb324874bc5cf9))
+
 ## [0.2.1](https://github.com/MrLightful/bear/compare/v0.2.0...v0.2.1) (2026-12-11)
 
 
