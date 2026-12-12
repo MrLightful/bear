@@ -3,16 +3,17 @@ mod response_image;
 pub(super) use response_image::load_github_avatar;
 
 use super::{
-    Desktop,
+    Desktop, attachments,
     document_tabs::{Document, open_workspace_file},
-    pull_requests,
+    pull_requests, suggestions,
     transcript::transcript_muted,
 };
+use crate::github::Checkout;
 use anyhow::{Context as _, Result, ensure};
 use gpui::{prelude::*, *};
 use gpui_component::{
     ActiveTheme, Icon, IconName, h_flex,
-    text::{LinkHandler, LinkPreview, TextView, TextViewStyle},
+    text::{LINK_ICON_SPACE, LinkHandler, LinkPreview, TextView, TextViewStyle},
     v_flex,
 };
 use markdown::mdast::Node;
@@ -36,16 +37,16 @@ pub(crate) fn prose(
     let markdown = if source.len() <= MAX_CACHED_SOURCE_BYTES {
         let parsed =
             window.use_keyed_state(SharedString::from(format!("prose/{id}")), cx, |_, _| {
-                Arc::new(Markdown::parse(source.to_owned()))
+                Arc::new(Markdown::parse(source.to_owned(), false))
             });
         if parsed.read(cx).source != source {
             parsed.update(cx, |parsed, _| {
-                *parsed = Arc::new(Markdown::parse(source.to_owned()));
+                *parsed = Arc::new(Markdown::parse(source.to_owned(), false));
             });
         }
         parsed.read(cx).clone()
     } else {
-        Arc::new(Markdown::parse(source.to_owned()))
+        Arc::new(Markdown::parse(source.to_owned(), false))
     };
     if (source.contains('#') || source.contains("https://github.com/"))
         && let Some(checkout) = &response.pull_requests
@@ -59,7 +60,7 @@ pub(crate) fn prose(
             cx,
         )
     {
-        return Markdown::parse(linked).render_blocks(
+        return Markdown::parse(linked, false).render_blocks(
             id,
             source,
             Some(&response),
@@ -70,6 +71,144 @@ pub(crate) fn prose(
     }
     markdown.render_blocks(id, source, Some(&response), None, window, cx)
 }
+
+pub(super) fn has_caption_references(text: &str) -> bool {
+    !suggestions::mention_references(text).is_empty()
+        || !pull_requests::caption_links(text).is_empty()
+}
+
+pub(super) fn mention_preview() -> gpui_component::text::LinkPreview {
+    gpui_component::text::LinkPreview {
+        icon: |_| None,
+        pill: suggestions::pill_icon,
+        tooltip: Arc::new(|_, _, _| None),
+        on_layout: {
+            #[cfg(all(feature = "qualification", target_os = "macos"))]
+            {
+                Some(|url, bounds, cx| {
+                    if !crate::qualification::scripted() {
+                        return;
+                    }
+                    let label = if pull_requests::Reference::from_url(url).is_some() {
+                        format!("pr-link/{url}")
+                    } else if let Some(label) = suggestions::pill_label(url) {
+                        format!("Mention/{label}")
+                    } else {
+                        return;
+                    };
+                    crate::qualification::observe_bounds(label.into(), bounds, cx);
+                })
+            }
+            #[cfg(not(all(feature = "qualification", target_os = "macos")))]
+            {
+                None
+            }
+        },
+    }
+}
+
+pub(crate) fn caption(
+    id: String,
+    text: &str,
+    width: Pixels,
+    github: Option<(Checkout, tokio::runtime::Handle)>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Div> {
+    let mut references = suggestions::mention_references(text)
+        .into_iter()
+        .map(|mention| {
+            let markdown = mention.pill_markdown();
+            (mention.range, mention.label, markdown, true)
+        })
+        .collect::<Vec<_>>();
+    if github.is_some() {
+        references.extend(pull_requests::caption_links(text).into_iter().map(|link| {
+            let markdown = link.markdown();
+            (link.range, link.pr.label(), markdown, false)
+        }));
+    }
+    if references.is_empty() {
+        return None;
+    }
+    references.sort_by_key(|(range, _, _, _)| range.start);
+    let mut source = String::new();
+    let mut visible = String::new();
+    let mut end = 0;
+    for (range, label, markdown, pill) in references {
+        if range.start < end {
+            continue;
+        }
+        let prefix = &text[end..range.start];
+        escape_caption(prefix, &mut source);
+        visible.push_str(prefix);
+        visible.push_str(LINK_ICON_SPACE);
+        visible.push_str(&label);
+        if pill {
+            visible.push_str("\u{202f}\u{202f}");
+        }
+        source.push_str(&markdown);
+        end = range.end;
+    }
+    escape_caption(&text[end..], &mut source);
+    visible.push_str(&text[end..]);
+    let style = window.text_style();
+    let caption_size = rems(0.875);
+    let font_size = caption_size.to_pixels(window.rem_size());
+    let run = style.to_run(visible.len());
+    let width = window
+        .text_system()
+        .shape_text(visible.into(), font_size, &[run], None, None)
+        .map_or(width, |lines| {
+            let measured = lines
+                .iter()
+                .map(|line| line.width())
+                .fold(px(0.), Pixels::max);
+            (measured.ceil() + px(1.)).min(width)
+        });
+    Some(
+        div()
+            .w(width)
+            .max_w_full()
+            .min_w_0()
+            .text_size(caption_size)
+            .line_height(attachments::MESSAGE_LINE_HEIGHT)
+            .child(
+                TextView::markdown(SharedString::from(id), source, window, cx)
+                    .style(TextViewStyle {
+                        highlight_theme: cx.theme().highlight_theme.clone(),
+                        is_dark: cx.theme().mode.is_dark(),
+                        inline_code_radius: crate::ui::INLINE_CHIP_RADIUS,
+                        ..Default::default()
+                    })
+                    .link_preview(github.map_or_else(mention_preview, |(checkout, executor)| {
+                        pull_requests::link_preview(checkout, executor)
+                    }))
+                    .on_link_click(Arc::new(|url, _, cx| pull_requests::open_link(url, cx)))
+                    .selectable(true),
+            ),
+    )
+}
+
+fn escape_caption(text: &str, output: &mut String) {
+    for ch in text.chars() {
+        match ch {
+            '\n' => output.push_str("  \n"),
+            ' ' => output.push_str("&#32;"),
+            '\t' => output.push_str("&#9;"),
+            '\r' => (),
+            ch => {
+                if ch.is_ascii_punctuation() {
+                    output.push('\\');
+                }
+                output.push(ch);
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+pub(crate) use suggestions::contains_mention_links;
 
 pub(crate) fn contains_mermaid_fence(source: &str) -> bool {
     source.lines().any(|line| {
@@ -98,14 +237,19 @@ pub(super) struct Markdown {
     source: String,
     root: Option<markdown::mdast::Root>,
     definitions: String,
+    document: bool,
 }
 
 impl Markdown {
     pub(super) fn new(source: &str) -> Self {
-        Self::parse(safe_markdown(source, false, false))
+        Self::parse(safe_markdown(source, false, false), true)
     }
 
-    fn parse(source: String) -> Self {
+    pub(super) fn message(source: &str) -> Self {
+        Self::parse(safe_markdown(source, true, false), false)
+    }
+
+    fn parse(source: String, document: bool) -> Self {
         let root = match markdown::to_mdast(&source, &markdown::ParseOptions::gfm()) {
             Ok(Node::Root(root)) => Some(root),
             _ => None,
@@ -121,6 +265,7 @@ impl Markdown {
             source,
             root,
             definitions,
+            document,
         }
     }
 
@@ -144,7 +289,7 @@ impl Markdown {
         window: &mut Window,
         cx: &mut App,
     ) -> Div {
-        let document = response.is_none();
+        let document = self.document;
         let mut body = v_flex()
             .w_full()
             .min_w_0()
@@ -397,7 +542,11 @@ impl MarkdownBlock<'_> {
                 TextView::markdown(SharedString::from(id.to_owned()), source, window, cx)
                     .style(style)
                     .when_some(self.on_link_click.cloned(), TextView::on_link_click)
-                    .when_some(self.link_preview.cloned(), TextView::link_preview)
+                    .when(!self.document, |view| {
+                        view.link_preview(
+                            self.link_preview.cloned().unwrap_or_else(mention_preview),
+                        )
+                    })
                     .selectable(true),
             )
     }
@@ -572,12 +721,17 @@ fn safe_markdown(source: &str, omit_unsafe_definitions: bool, workspace_links: b
         let allowed_link =
             |url: &str| web_url(url) || (workspace_links && workspace_link_path(url).is_some());
         let replacement = match node {
+            Node::Link(link) => node_source(node, source).and_then(|raw| {
+                if omit_unsafe_definitions
+                    && let Some(reference) = suggestions::explicit_mention(raw)
+                {
+                    return Some(reference.pill_markdown());
+                }
+                (!allowed_link(&link.url)).then(|| escape_markdown(raw))
+            }),
             Node::Image(image) => Some(escape_markdown(&image.alt)),
             Node::ImageReference(image) => Some(escape_markdown(&image.alt)),
             Node::Html(_) => node
-                .position()
-                .map(|pos| escape_markdown(&source[pos.start.offset..pos.end.offset])),
-            Node::Link(link) if !allowed_link(&link.url) => node
                 .position()
                 .map(|pos| escape_markdown(&source[pos.start.offset..pos.end.offset])),
             Node::Definition(link) if !allowed_link(&link.url) && omit_unsafe_definitions => {
@@ -623,7 +777,7 @@ fn safe_markdown(source: &str, omit_unsafe_definitions: bool, workspace_links: b
     safe
 }
 
-fn escape_markdown(text: &str) -> String {
+pub(super) fn escape_markdown(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for character in text.chars() {
         if character.is_ascii_punctuation() {
@@ -760,6 +914,19 @@ mod tests {
     };
     use markdown::{ParseOptions, mdast::Node};
     use std::path::Path;
+
+    #[test]
+    fn response_markdown_renders_explicit_mentions_in_prose() {
+        let file = "[@README.md](bear-file:README.md)";
+        let skill = "[/build-guide](bear-skill:build-guide:)";
+        let source =
+            format!("See **{file}** and {skill}. Compare `{file}` and [README.md](README.md).");
+        let rendered = safe_markdown(&source, true, true);
+        assert!(rendered.contains("**[\\@README\\.md](bear-pill:file:%40README.md)**"));
+        assert!(rendered.contains("(bear-pill:skill:/build-guide)"));
+        assert!(rendered.contains(&format!("`{file}`")));
+        assert!(rendered.contains("[README.md](README.md)"));
+    }
 
     #[test]
     fn response_markdown_preserves_workspace_links() {

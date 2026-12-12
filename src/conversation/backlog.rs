@@ -154,6 +154,19 @@ pub(super) fn has_draft_conversation(runtime: &Huggler, id: &ThreadId) -> huggle
 }
 
 impl Desktop {
+    pub(super) fn backlog_draft_for(&self, input: &Entity<InputState>) -> Option<&LaunchDraft> {
+        let edit = self
+            .backlog
+            .edit
+            .as_ref()
+            .filter(|edit| &edit.message == input)?;
+        self.backlog
+            .entries
+            .iter()
+            .find(|(id, _)| *id == edit.id)
+            .map(|(_, draft)| &draft.launch)
+    }
+
     fn backlog_dir(&self) -> PathBuf {
         self.selection_file.with_file_name("backlog")
     }
@@ -378,7 +391,7 @@ impl Desktop {
                 .auto_grow(3, 12)
                 .default_value(draft.launch.message.clone())
         });
-        cx.observe(&message, |_, _, cx| cx.notify()).detach();
+        Self::observe_composer(&message, window, cx);
         message.focus_handle(cx).focus(window);
         self.backlog.edit = Some(DraftEdit { id, name, message });
         self.backlog.errors.remove(&id);
@@ -459,7 +472,7 @@ impl Desktop {
         .detach();
     }
 
-    fn draft_editor(&self, edit: &DraftEdit, cx: &Context<Self>) -> Div {
+    fn draft_editor(&self, edit: &DraftEdit, window: &Window, cx: &Context<Self>) -> Div {
         let id = edit.id;
         let can_save = !edit.message.read(cx).value().trim().is_empty()
             || self
@@ -469,7 +482,17 @@ impl Desktop {
                 .any(|(entry, draft)| *entry == id && !draft.files.is_empty());
         v_flex()
             .gap_3()
-            .child(field("Draft message", &edit.message))
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(label("Draft message"))
+                    .child(self.message_input(
+                        suggestions::Composer::Editor("Draft message"),
+                        &edit.message,
+                        window,
+                        cx,
+                    )),
+            )
             .child(field("Conversation title (optional)", &edit.name))
             .child(
                 h_flex()
@@ -514,7 +537,8 @@ impl Desktop {
         &self,
         navigation_open: bool,
         width: Pixels,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Div {
         v_flex()
             .flex_1()
@@ -531,7 +555,7 @@ impl Desktop {
                     .child(label("Backlog")),
             )
             .child(
-                control!("Backlog list", self.backlog_viewport(width, cx))
+                control!("Backlog list", self.backlog_viewport(width, window, cx))
                     .flex_1()
                     .min_h_0(),
             )
@@ -580,13 +604,14 @@ impl Desktop {
             .collect()
     }
 
-    fn backlog_viewport(&self, width: Pixels, cx: &Context<Self>) -> Div {
+    fn backlog_viewport(&self, width: Pixels, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let entries = self.backlog.entries.iter().filter(|(id, draft)| {
             !self
                 .draft_project(*id, &draft.launch, cx)
                 .is_some_and(|project| project.archived)
         });
-        let count = entries.clone().count();
+        let entries: Vec<_> = entries.collect();
+        let count = entries.len();
         div()
             .relative()
             .size_full()
@@ -636,11 +661,16 @@ impl Desktop {
                             .child(
                                 panel_frame(v_flex(), cx)
                                     .when(count == 0, |list| list.child(self.empty_backlog(cx)))
-                                    .children(entries.enumerate().map(|(index, (id, draft))| {
-                                        self.backlog_row(*id, draft, cx).when(index > 0, |row| {
-                                            row.border_t_1().border_color(cx.theme().border)
-                                        })
-                                    })),
+                                    .children(entries.into_iter().enumerate().map(
+                                        |(index, (id, draft))| {
+                                            self.backlog_row(*id, draft, width, window, cx).when(
+                                                index > 0,
+                                                |row| {
+                                                    row.border_t_1().border_color(cx.theme().border)
+                                                },
+                                            )
+                                        },
+                                    )),
                             ),
                     ),
             )
@@ -791,7 +821,14 @@ impl Desktop {
             )
     }
 
-    fn backlog_row(&self, id: Uuid, draft: &SavedDraft, cx: &Context<Self>) -> Div {
+    fn backlog_row(
+        &self,
+        id: Uuid,
+        draft: &SavedDraft,
+        width: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let launch = &draft.launch;
         let sending = self.backlog.sending == Some(id);
         let setup = self
@@ -813,11 +850,10 @@ impl Desktop {
             &launch.message,
             draft.files.iter().map(|file| file.name.as_str()),
         );
-        let message = suggestions::provider_text(&message);
         let message = if message.trim().is_empty() {
             "Attachment-only draft".into()
-        } else if expanded {
-            message.into_owned()
+        } else if expanded || !suggestions::mention_references(&message).is_empty() {
+            message
         } else {
             message.split_whitespace().collect::<Vec<_>>().join(" ")
         };
@@ -953,11 +989,12 @@ impl Desktop {
                     .when(edit.is_none(), |body| {
                         body.child(control!(
                             format!("Draft prompt/{}", launch.name),
-                            draft_prompt_block(message, cx)
-                                .when(!expanded, |prompt| prompt.line_clamp(3))
+                            draft_prompt_block(&message, id, expanded, width, window, cx,)
                         ))
                     })
-                    .when_some(edit, |body, edit| body.child(self.draft_editor(edit, cx)))
+                    .when_some(edit, |body, edit| {
+                        body.child(self.draft_editor(edit, window, cx))
+                    })
                     .child(metadata)
                     .child(actions)
                     .when_some(setup, |row, stage| {
@@ -996,7 +1033,16 @@ impl Desktop {
     }
 }
 
-fn draft_prompt_block(text: String, cx: &App) -> Div {
+fn draft_prompt_block(
+    text: &str,
+    id: Uuid,
+    expanded: bool,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let width = (width.min(px(768.)) - rems(5.5).to_pixels(window.rem_size())).max(px(0.));
+    let caption = markdown_view::caption(format!("backlog-{id}"), text, width, None, window, cx);
     div()
         .w_full()
         .rounded_md()
@@ -1006,7 +1052,16 @@ fn draft_prompt_block(text: String, cx: &App) -> Div {
         .text_sm()
         .font_weight(FontWeight::NORMAL)
         .line_height(rems(1.375))
-        .child(text)
+        .map(|prompt| match caption {
+            Some(caption) => prompt
+                .when(!expanded, |prompt| {
+                    prompt.max_h(rems(5.125)).overflow_hidden()
+                })
+                .child(caption),
+            None => prompt
+                .when(!expanded, |prompt| prompt.line_clamp(3))
+                .child(text.to_owned()),
+        })
 }
 
 fn draft_meta(icon: IconName, text: String, cx: &App) -> Div {

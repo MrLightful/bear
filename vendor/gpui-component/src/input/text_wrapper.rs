@@ -169,8 +169,8 @@ impl TextWrapper {
             changed_text,
             range,
             new_text,
-            &mut |line_str, wrap_width| {
-                let matches = inline_element::matches(line_str, &elements);
+            &mut |line_str, offset, wrap_width| {
+                let matches = inline_element::matches(line_str, offset, &elements);
                 if matches.is_empty() {
                     return line_wrapper
                         .wrap_line(&[LineFragment::text(line_str)], wrap_width)
@@ -199,7 +199,7 @@ impl TextWrapper {
         new_text: &Rope,
         wrap_line: &mut F,
     ) where
-        F: FnMut(&str, Pixels) -> Vec<gpui::Boundary>,
+        F: FnMut(&str, usize, Pixels) -> Vec<gpui::Boundary>,
     {
         // Remove the old changed lines.
         let start_row = self.text.offset_to_point(range.start).row;
@@ -244,7 +244,8 @@ impl TextWrapper {
             // If wrap_width is Pixels::MAX, skip wrapping to disable word wrap
             if let Some(wrap_width) = wrap_width {
                 // Here only have wrapped line, if there is no wrap meet, the `line_wraps` result will empty.
-                for boundary in wrap_line(&line_str, wrap_width) {
+                let offset = changed_text.line_start_offset(new_start_row + ix);
+                for boundary in wrap_line(&line_str, offset, wrap_width) {
                     wrapped_lines.push(prev_boundary_ix..boundary.ix);
                     prev_boundary_ix = boundary.ix;
                 }
@@ -556,7 +557,7 @@ mod tests {
             "Hello, 世界!\r\nThis is second line.\nThis is third line.\n这里是第 4 行。",
         );
 
-        fn fake_wrap_line(_line: &str, _wrap_width: Pixels) -> Vec<Boundary> {
+        fn fake_wrap_line(_line: &str, _offset: usize, _wrap_width: Pixels) -> Vec<Boundary> {
             vec![]
         }
 

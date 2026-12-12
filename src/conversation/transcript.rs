@@ -698,12 +698,14 @@ impl Desktop {
                     } else {
                         content_width.min(MAX_RESPONSE_WIDTH)
                     };
-                    pull_requests::caption(
+                    markdown_view::caption(
                         format!("message-pr-{id}"),
                         caption,
                         max_width,
-                        self.pull_request_checkout(&thread.id),
-                        self.executor.clone(),
+                        Some((
+                            self.pull_request_checkout(&thread.id),
+                            self.executor.clone(),
+                        )),
                         window,
                         cx,
                     )

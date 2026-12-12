@@ -655,12 +655,6 @@ impl Paragraph {
                     }
 
                     if let Some(mut link_mark) = style.link.clone() {
-                        highlight.color = Some(cx.theme().link);
-                        highlight.underline = Some(gpui::UnderlineStyle {
-                            thickness: gpui::px(1.),
-                            ..Default::default()
-                        });
-
                         // convert link references, replace link
                         if let Some(identifier) = link_mark.identifier.as_ref() {
                             if let Some(mark) = node_cx.link_refs.get(identifier) {
@@ -668,6 +662,17 @@ impl Paragraph {
                             }
                         }
 
+                        if node_cx
+                            .link_preview
+                            .as_ref()
+                            .is_none_or(|preview| (preview.pill)(&link_mark.url).is_none())
+                        {
+                            highlight.color = Some(cx.theme().link);
+                            highlight.underline = Some(gpui::UnderlineStyle {
+                                thickness: gpui::px(1.),
+                                ..Default::default()
+                            });
+                        }
                         links.push((inner_range.clone(), link_mark));
                     }
 

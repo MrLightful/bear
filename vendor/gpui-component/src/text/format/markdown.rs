@@ -73,33 +73,22 @@ fn parse_paragraph(paragraph: &mut Paragraph, node: &mdast::Node, cx: &mut NodeC
             text = val.value.clone();
             paragraph.push_str(&val.value)
         }
-        Node::Emphasis(val) => {
+        Node::Emphasis(mdast::Emphasis { children, .. })
+        | Node::Strong(mdast::Strong { children, .. })
+        | Node::Delete(mdast::Delete { children, .. }) => {
+            let mark = match node {
+                Node::Emphasis(_) => TextMark::default().italic(),
+                Node::Strong(_) => TextMark::default().bold(),
+                _ => TextMark::default().strikethrough(),
+            };
             let mut child_paragraph = Paragraph::default();
-            for child in val.children.iter() {
-                text.push_str(&parse_paragraph(&mut child_paragraph, &child, cx));
+            for child in children {
+                text.push_str(&parse_paragraph(&mut child_paragraph, child, cx));
             }
-            paragraph.push(
-                InlineNode::new(&text).marks(vec![(0..text.len(), TextMark::default().italic())]),
-            );
-        }
-        Node::Strong(val) => {
-            let mut child_paragraph = Paragraph::default();
-            for child in val.children.iter() {
-                text.push_str(&parse_paragraph(&mut child_paragraph, &child, cx));
+            for child in &mut child_paragraph.children {
+                child.marks.push((0..child.text.len(), mark.clone()));
             }
-            paragraph.push(
-                InlineNode::new(&text).marks(vec![(0..text.len(), TextMark::default().bold())]),
-            );
-        }
-        Node::Delete(val) => {
-            let mut child_paragraph = Paragraph::default();
-            for child in val.children.iter() {
-                text.push_str(&parse_paragraph(&mut child_paragraph, &child, cx));
-            }
-            paragraph.push(
-                InlineNode::new(&text)
-                    .marks(vec![(0..text.len(), TextMark::default().strikethrough())]),
-            );
+            paragraph.merge(child_paragraph);
         }
         Node::InlineCode(val) => {
             text = val.value.clone();

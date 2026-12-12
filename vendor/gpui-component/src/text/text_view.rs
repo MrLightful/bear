@@ -83,6 +83,8 @@ pub const LINK_ICON_SPACE: &str = "\u{a0}\u{a0}\u{a0}";
 #[derive(Clone)]
 pub struct LinkPreview {
     pub icon: fn(&str) -> Option<crate::IconName>,
+    /// Render matching links as inert pills with the given icon.
+    pub pill: fn(&str) -> Option<crate::IconName>,
     pub tooltip: Arc<dyn Fn(&str, &mut Window, &mut App) -> Option<gpui::AnyView> + Send + Sync>,
     pub on_layout: Option<fn(&str, gpui::Bounds<gpui::Pixels>, &mut App)>,
 }

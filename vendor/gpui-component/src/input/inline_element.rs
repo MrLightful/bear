@@ -5,9 +5,10 @@ use smallvec::SmallVec;
 
 type RenderInline = dyn Fn(Range<usize>, Pixels, Pixels, bool) -> AnyElement;
 
-/// A native inline element that replaces matching text visually while preserving
+/// A native inline element that replaces a byte range visually while preserving
 /// the backing text for the input handler, selection, clipboard and undo.
 pub struct InputInlineElement {
+    start: usize,
     marker: SharedString,
     pub(super) width: Pixels,
     render: Rc<RenderInline>,
@@ -15,11 +16,13 @@ pub struct InputInlineElement {
 
 impl InputInlineElement {
     pub fn new(
+        start: usize,
         marker: impl Into<SharedString>,
         width: Pixels,
         render: impl Fn(Range<usize>, Pixels, Pixels, bool) -> AnyElement + 'static,
     ) -> Self {
         Self {
+            start,
             marker: marker.into(),
             width,
             render: Rc::new(render),
@@ -37,16 +40,20 @@ impl InputInlineElement {
     }
 }
 
-pub(super) fn matches(text: &str, elements: &[InputInlineElement]) -> Vec<(Range<usize>, usize)> {
-    let mut matches = Vec::new();
-    for (index, element) in elements.iter().enumerate() {
-        if !element.marker.is_empty() {
-            matches.extend(
-                text.match_indices(element.marker.as_str())
-                    .map(|(start, marker)| (start..start + marker.len(), index)),
-            );
-        }
-    }
+pub(super) fn matches(
+    text: &str,
+    offset: usize,
+    elements: &[InputInlineElement],
+) -> Vec<(Range<usize>, usize)> {
+    let mut matches: Vec<_> = elements
+        .iter()
+        .enumerate()
+        .filter_map(|(index, element)| {
+            let start = element.start.checked_sub(offset)?;
+            let range = start..start + element.marker.len();
+            (text.get(range.clone()) == Some(element.marker.as_str())).then_some((range, index))
+        })
+        .collect();
     matches.sort_unstable_by_key(|(range, _)| range.start);
     let mut end = 0;
     matches.retain(|(range, _)| {
@@ -63,7 +70,23 @@ pub(super) fn same_geometry(a: &[InputInlineElement], b: &[InputInlineElement]) 
     a.len() == b.len()
         && a.iter()
             .zip(b)
-            .all(|(a, b)| a.marker == b.marker && a.width == b.width)
+            .all(|(a, b)| a.start == b.start && a.marker == b.marker && a.width == b.width)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{InputInlineElement, matches, px};
+
+    #[test]
+    fn inline_elements_only_match_at_their_global_byte_offset() {
+        let first = InputInlineElement::new(12, "$guide", px(40.), |_, _, _, _| unreachable!());
+        let second = InputInlineElement::new(23, "$guidebook", px(70.), |_, _, _, _| unreachable!());
+        let elements = [first, second];
+        assert_eq!(matches("$guide and $guidebook", 12, &elements), [(0..6, 0), (11..21, 1)]);
+        assert_eq!(matches("$guidebook", 23, &elements), [(0..10, 1)]);
+        assert!(matches("$guide", 0, &elements).is_empty());
+        assert!(matches("$guidebook", 45, &elements).is_empty());
+    }
 }
 
 pub(super) enum RowFragment {

@@ -42,8 +42,14 @@ def check_shortcuts(binary):
             {"key": "cmd-w"}, {"click": "Discard document edits"}, {"see": "Message"},
             *send_message("Wait for my next instruction."),
             {"see": "writing/Waiting for your instruction."},
-            {"click": "Message"}, {"type": "Review the staged result."}, {"key": "enter"},
-            {"see": "Queued"}, {"key": "cmd-shift-k"}, {"see": "Queue paused"},
+            {"click": "Message"}, {"type": "Review @notes"},
+            {"see": "suggestion/notes.txt"}, {"key": "enter"}, {"see": "Remove @notes.txt"},
+            {"key": "enter"}, {"see": "Queued"}, {"see": "Mention/@notes.txt"},
+            {"click": "Edit queued/Review [notes.txt](notes.txt) "},
+            {"see": "Remove @notes.txt"}, {"key": "cmd-right"}, {"type": "@notes"},
+            {"see": "suggestion/notes.txt"}, {"key": "enter"}, {"see": "Remove @notes.txt"},
+            {"click": "Save queued message"}, {"see": "Mention/@notes.txt"},
+            {"key": "cmd-shift-k"}, {"see": "Queue paused"},
         ], env)
     print("Native shortcuts toggle sidebars, cycle tabs, jump to Chat, and stop the current thread")
 

@@ -2921,7 +2921,7 @@ impl Render for Desktop {
                         self.archive_page(navigation_open, conversation_width, window, cx)
                             .into_any_element()
                     } else if self.backlog.open {
-                        self.backlog_page(navigation_open, conversation_width, cx)
+                        self.backlog_page(navigation_open, conversation_width, window, cx)
                             .into_any_element()
                     } else {
                         match &self.current {

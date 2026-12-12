@@ -114,12 +114,7 @@ impl Desktop {
                 .auto_grow(1, 3)
                 .placeholder("Ask a side question")
         });
-        cx.subscribe(&draft, |_, _, event, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        })
-        .detach();
+        Self::observe_composer(&draft, window, cx);
         self.workspaces
             .get_mut(parent)
             .unwrap()
@@ -353,8 +348,9 @@ impl Desktop {
                 Err(error) => return Err(error),
             };
         let name = side.name.clone();
+        let prompt = suggestions::provider_text(prompt);
         let enqueue = || Action::Enqueue {
-            text: prompt.to_owned(),
+            text: prompt.to_string(),
         };
         let action = if exists {
             enqueue()
@@ -388,7 +384,7 @@ impl Desktop {
                     instance,
                     model,
                     mode: ForkMode::Portable,
-                    text: prompt.to_owned(),
+                    text: prompt.to_string(),
                 }
             } else {
                 // No completed turn exists to fork. Use the same checkout with
@@ -766,14 +762,23 @@ impl Desktop {
                     follow_ups::split(text).0
                 };
                 let content = if is_user {
+                    let max_width = (width - px(24.)) * 0.88;
+                    let caption = markdown_view::caption(
+                        format!("side-user-{}", message.id.0),
+                        text,
+                        (max_width - rems(1.5).to_pixels(window.rem_size())).max(px(0.)),
+                        None,
+                        window,
+                        cx,
+                    );
                     h_flex().justify_end().child(
                         div()
-                            .max_w((width - px(24.)) * 0.88)
+                            .max_w(max_width)
                             .bg(cx.theme().muted)
                             .rounded_xl()
                             .px_3()
                             .py_2()
-                            .child(text.to_owned()),
+                            .child(caption.unwrap_or_else(|| div().child(text.to_owned()))),
                     )
                 } else {
                     markdown_view::prose(
@@ -799,7 +804,13 @@ impl Desktop {
             }
             let streaming = follow_ups::visible_stream(&detail.streaming_text);
             if !streaming.is_empty() {
-                history = history.child(div().text_sm().child(streaming.to_owned()));
+                history = history.child(markdown_view::Markdown::message(streaming).render(
+                    format!("side-stream-{}", side.id.0),
+                    streaming,
+                    None,
+                    window,
+                    cx,
+                ));
             }
             if let Some(error) = detail
                 .latest_run

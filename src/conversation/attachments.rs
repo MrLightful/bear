@@ -484,12 +484,11 @@ impl Desktop {
             .filter(|((owner, _), _)| owner == message)
             .map(|((_, position), _)| *position);
         if matches.is_empty() {
-            if let Some(body) = pull_requests::caption(
+            if let Some(body) = markdown_view::caption(
                 format!("attachment-caption-{message}"),
                 caption,
                 width,
-                self.pull_request_checkout(thread),
-                self.executor.clone(),
+                Some((self.pull_request_checkout(thread), self.executor.clone())),
                 window,
                 cx,
             ) {
@@ -520,7 +519,7 @@ impl Desktop {
         let mut body = v_flex().text_sm().line_height(MESSAGE_LINE_HEIGHT);
         let (first, _) = &matches[0];
         let before = &caption[..first.start];
-        let (prefix, first_line) = if pull_requests::has_caption_links(before) {
+        let (prefix, first_line) = if markdown_view::has_caption_references(before) {
             (None, before)
         } else {
             split_caption_before_last_line(before, width, window, cx)
@@ -550,12 +549,11 @@ impl Desktop {
                     );
                 }
                 if !line.is_empty() {
-                    let child = pull_requests::caption(
+                    let child = markdown_view::caption(
                         format!("attachment-caption-{message}-{part}"),
                         line,
                         width,
-                        self.pull_request_checkout(thread),
-                        self.executor.clone(),
+                        Some((self.pull_request_checkout(thread), self.executor.clone())),
                         window,
                         cx,
                     )
@@ -902,6 +900,7 @@ impl Desktop {
         if !input.focus_handle(cx).is_focused(window) {
             return false;
         }
+        let input_id = input.entity_id();
         input.update(cx, |input, cx| {
             if input.marked_text_range(window, cx).is_some() {
                 return false;
@@ -913,7 +912,7 @@ impl Desktop {
             };
             let expanded = inline::expand_selection(
                 selection.clone(),
-                &self.composer_pill_ranges(&input.value()),
+                &self.composer_pill_ranges_for(input_id, &input.value()),
             );
             if expanded == selection {
                 return false;
@@ -926,13 +925,6 @@ impl Desktop {
             replace_range(input, expanded, replacement.unwrap_or_default(), window, cx);
             true
         })
-    }
-
-    fn composer_attachments(&self) -> &Attachments {
-        match &self.current {
-            Some(thread) => &self.workspaces[&thread.id].attachments,
-            None => &self.starter_attachments,
-        }
     }
 
     pub(super) fn paste_attachments(
@@ -1051,7 +1043,8 @@ impl Desktop {
                                     undo_bytes <= Attachment::MAX_TOTAL_BYTES
                                         && undo_count <= Attachment::MAX_FILES
                                 });
-                                let references = composer_pill_ranges(draft, &text);
+                                let references =
+                                    composer_pill_ranges(Some(draft), &text, false, true);
                                 let mut markers = Vec::new();
                                 for file in batch.into_iter().skip(previous) {
                                     let position = draft.next_position;
@@ -1099,7 +1092,7 @@ impl Desktop {
             return;
         }
         let cursor = input.read(cx).cursor();
-        let markers = self.composer_pill_ranges(&input.read(cx).value());
+        let markers = self.composer_pill_ranges_for(input.entity_id(), &input.read(cx).value());
         let next = inline::expand_selection(cursor..cursor, &markers).start;
         if next == cursor {
             return;
@@ -1125,7 +1118,7 @@ impl Desktop {
         if !input.focus_handle(cx).is_focused(window) {
             return false;
         }
-        let matches = self.composer_pill_ranges(&input.read(cx).value());
+        let matches = self.composer_pill_ranges_for(input.entity_id(), &input.read(cx).value());
         if matches.is_empty() {
             return false;
         }
@@ -1191,8 +1184,41 @@ impl Desktop {
         )
     }
 
-    fn composer_pill_ranges(&self, text: &str) -> Vec<(std::ops::Range<usize>, usize)> {
-        composer_pill_ranges(self.composer_attachments(), text)
+    fn composer_pill_ranges_for(
+        &self,
+        id: EntityId,
+        text: &str,
+    ) -> Vec<(std::ops::Range<usize>, usize)> {
+        composer_pill_ranges(
+            self.attachments_for_input(id),
+            text,
+            self.edits_history(id),
+            self.is_primary_composer(id),
+        )
+    }
+
+    fn is_primary_composer(&self, id: EntityId) -> bool {
+        id == self.starter.entity_id() || id == self.prompt.entity_id()
+    }
+
+    fn edits_history(&self, id: EntityId) -> bool {
+        !self.backlog.open
+            && self
+                .current
+                .as_ref()
+                .is_some_and(|thread| self.workspaces[&thread.id].queue.edits_input(id))
+    }
+
+    fn attachments_for_input(&self, id: EntityId) -> Option<&Attachments> {
+        if id == self.starter.entity_id() {
+            Some(&self.starter_attachments)
+        } else if id == self.prompt.entity_id() {
+            self.current
+                .as_ref()
+                .map(|thread| &self.workspaces[&thread.id].attachments)
+        } else {
+            None
+        }
     }
 
     pub(super) fn composer_pills(
@@ -1206,25 +1232,37 @@ impl Desktop {
         let font_size = crate::ui::control_text_size().to_pixels(window.rem_size());
         let text = input.read(cx).value();
         let attachments = self
-            .composer_attachments()
-            .files
-            .iter()
-            .filter_map(|entry| {
-                let position = entry.position?;
-                let name = &entry.file.name;
-                Some((reference(position, name), name.clone(), None))
-            });
-        let mut seen = std::collections::HashSet::new();
-        let mentions = suggestions::composer_references(&text)
+            .attachments_for_input(input.entity_id())
             .into_iter()
-            .filter_map(|reference| {
-                let marker = &text[reference.range];
-                seen.insert(marker)
-                    .then(|| (marker.to_owned(), reference.label, Some(reference.icon)))
+            .flat_map(|draft| {
+                draft
+                    .references(&text)
+                    .into_iter()
+                    .filter_map(|(range, position)| {
+                        let name = draft
+                            .files
+                            .iter()
+                            .find(|file| file.position == Some(position))?
+                            .file
+                            .name
+                            .clone();
+                        Some((range, name, None))
+                    })
             });
+        let mentions = suggestions::composer_references(
+            &text,
+            self.edits_history(input.entity_id()),
+            self.is_primary_composer(input.entity_id()),
+        )
+        .into_iter()
+        .map(|reference| {
+            let icon = reference.icon();
+            (reference.range, reference.label, Some(icon))
+        });
         attachments
             .chain(mentions)
-            .map(|(marker, name, icon)| {
+            .map(|(range, name, icon)| {
+                let marker = text[range.clone()].to_owned();
                 let label: SharedString = name.replace(['\r', '\n', '\t'], " ").into();
                 let name_width = window
                     .text_system()
@@ -1236,6 +1274,7 @@ impl Desktop {
                 let width = name_width.min(px(168.)) + chrome + px(4.);
                 let input = input.downgrade();
                 gpui_component::input::InputInlineElement::new(
+                    range.start,
                     marker.clone(),
                     width,
                     move |range, width, height, selected| {
@@ -1307,10 +1346,15 @@ impl Desktop {
     }
 }
 
-fn composer_pill_ranges(draft: &Attachments, text: &str) -> Vec<(std::ops::Range<usize>, usize)> {
-    let mut matches = draft.references(text);
+fn composer_pill_ranges(
+    draft: Option<&Attachments>,
+    text: &str,
+    history: bool,
+    include_prs: bool,
+) -> Vec<(std::ops::Range<usize>, usize)> {
+    let mut matches = draft.map_or_else(Vec::new, |draft| draft.references(text));
     matches.extend(
-        suggestions::composer_references(text)
+        suggestions::composer_references(text, history, include_prs)
             .into_iter()
             .map(|reference| (reference.range, 0)),
     );
