@@ -2724,9 +2724,17 @@ impl Render for Desktop {
                                 .child(
                                     h_flex()
                                         .h_7()
-                                        .gap_2()
-                                        .child(IconName::Inbox)
-                                        .child(label("Bear")),
+                                        .justify_center()
+                                        .gap_1p5()
+                                        .text_lg()
+                                        .font_weight(FontWeight::BOLD)
+                                        .child(
+                                            svg()
+                                                .path("icons/bear.svg")
+                                                .size_6()
+                                                .text_color(cx.theme().foreground),
+                                        )
+                                        .child("BEAR"),
                                 )
                                 .child(
                                     v_flex()
