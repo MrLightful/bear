@@ -302,6 +302,9 @@ impl Desktop {
                 continue;
             }
             archived_count += usize::from(thread.settled);
+            if self.archive.optimistic_archives.contains_key(&thread.id) {
+                continue;
+            }
             // Opening a conversation and queuing its first message publish
             // separate updates. Skip the transient row without a run.
             if thread.status.is_none() && self.pending_first_messages.contains(&thread.id) {

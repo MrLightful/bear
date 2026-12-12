@@ -505,6 +505,10 @@ impl Desktop {
                         .update_in(cx, |view, window, cx| match result {
                             Ok(list) => {
                                 revision = list.revision;
+                                view.archive.list_revision = revision;
+                                view.archive
+                                    .optimistic_archives
+                                    .retain(|_, confirmed| confirmed.is_none_or(|r| r > revision));
                                 view.agent_activity.update_threads(
                                     &view.threads,
                                     &list.threads,
@@ -560,12 +564,18 @@ impl Desktop {
     fn has_running_workspace_terminal(&self, thread: &ThreadId, cx: &App) -> bool {
         #[cfg(target_os = "macos")]
         {
+            let mut running = self
+                .workspaces
+                .values()
+                .filter(|workspace| workspace.terminal.has_running_terminal(cx))
+                .peekable();
+            if running.peek().is_none() {
+                return false;
+            }
             let Ok(root) = self.runtime.thread_checkout(thread) else {
                 return false;
             };
-            self.workspaces.values().any(|workspace| {
-                workspace.root.starts_with(&root) && workspace.terminal.has_running_terminal(cx)
-            })
+            running.any(|workspace| workspace.root.starts_with(&root))
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -601,6 +611,13 @@ impl Desktop {
         let archiving = matches!(&action, Action::ArchiveConversation { .. });
         if !self.archive.pending.insert(thread.clone()) {
             return;
+        }
+        let optimistic = archiving && !automatic;
+        if optimistic {
+            self.archive
+                .optimistic_archives
+                .insert(thread.clone(), None);
+            cx.notify();
         }
         if self.show_archive && !automatic {
             self.archive.error = None;
@@ -638,12 +655,17 @@ impl Desktop {
                         thread_id: target.clone(),
                         action,
                     })?;
+                    let revision = if optimistic {
+                        runtime.conversation_list().ok().map(|list| list.revision)
+                    } else {
+                        None
+                    };
                     if let Some(metadata) = &metadata
                         && let Err(error) = metadata.save(&state, &target)
                     {
                         eprintln!("Could not save archive metadata: {error:#}");
                     }
-                    Ok::<_, huggler::Error>(metadata)
+                    Ok::<_, huggler::Error>((metadata, revision))
                 })
                 .await
                 .map_err(|error| huggler::Error::Worker(error.to_string()))?
@@ -654,7 +676,19 @@ impl Desktop {
                 .unwrap_or_else(|error| Err(huggler::Error::Worker(error.to_string())));
             let _ = view.update(cx, |view, cx| {
                 view.archive.pending.remove(&thread);
-                if let Ok(Some(metadata)) = &result {
+                if optimistic {
+                    // Keep hiding the row until the sidebar has a post-dispatch snapshot.
+                    // A failed dispatch immediately exposes the latest summary again.
+                    let revision = result.as_ref().ok().and_then(|(_, revision)| *revision);
+                    if let Some(revision) = revision.filter(|r| *r > view.archive.list_revision) {
+                        view.archive
+                            .optimistic_archives
+                            .insert(thread.clone(), Some(revision));
+                    } else {
+                        view.archive.optimistic_archives.remove(&thread);
+                    }
+                }
+                if let Ok((Some(metadata), _)) = &result {
                     view.archive.metadata.insert(thread, Some(metadata.clone()));
                 }
                 let result = result.map(|_| ());
@@ -722,6 +756,7 @@ impl Desktop {
 
     fn restore(&mut self, window: &mut Window, cx: &mut Context<Self>) -> huggler::Result<i64> {
         let list = self.runtime.conversation_list()?;
+        self.archive.list_revision = list.revision;
         self.threads = list.threads;
         let migration_error = self.migrate_project_membership(cx).err();
         let saved = fs::read_to_string(&self.selection_file).ok();

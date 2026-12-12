@@ -14,6 +14,8 @@ pub(super) struct Archive {
     scroll: UniformListScrollHandle,
     pub(super) metadata: HashMap<ThreadId, Option<Metadata>>,
     pub(super) pending: HashSet<ThreadId>,
+    pub(super) optimistic_archives: HashMap<ThreadId, Option<i64>>,
+    pub(super) list_revision: i64,
     pub(super) error: Option<String>,
     loading: Option<Task<()>>,
 }
