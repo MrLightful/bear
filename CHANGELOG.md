@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Bug Fixes
+
+* Hide conversations from the sidebar as soon as you archive them, and restore them if archiving fails. ([#104](https://github.com/MrLightful/bear/pull/104))
+
+### Documentation
+
+* Document how contributors should title pull requests and squash commits so Release Please can generate release notes. ([#105](https://github.com/MrLightful/bear/pull/105))
+
 ## [0.2.1](https://github.com/MrLightful/bear/compare/v0.2.0...v0.2.1) (2026-12-11)
 
 
