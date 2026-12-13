@@ -10,6 +10,22 @@
 
 * Document how contributors should title pull requests and squash commits so Release Please can generate release notes. ([#105](https://github.com/MrLightful/bear/pull/105))
 
+## [0.3.0](https://github.com/MrLightful/bear/compare/v0.2.1...v0.3.0) (2026-12-13)
+
+
+### Features
+
+* add Bear app icon ([#112](https://github.com/MrLightful/bear/issues/112)) ([e341a8f](https://github.com/MrLightful/bear/commit/e341a8f5d580ad0148ee5492867ab93e9f5c4dff))
+* add Bear app update checks ([#113](https://github.com/MrLightful/bear/issues/113)) ([fdc8af4](https://github.com/MrLightful/bear/commit/fdc8af469d492befe1ceda36dff8734c65d9ca17))
+* **sidebar:** share the bear icon and BEAR wordmark with the README ([#109](https://github.com/MrLightful/bear/issues/109)) ([07f2b12](https://github.com/MrLightful/bear/commit/07f2b1284fc4db1684cb09f0889f638c0ef74b2d))
+
+
+### Bug Fixes
+
+* **conversation:** keep file and skill mentions as inline pills ([#110](https://github.com/MrLightful/bear/issues/110)) ([85ea7a9](https://github.com/MrLightful/bear/commit/85ea7a906809e256eb1cb3ac4dc69c853894c371))
+* **notifications:** deliver macOS banners for background completions ([#107](https://github.com/MrLightful/bear/issues/107)) ([6a04f9b](https://github.com/MrLightful/bear/commit/6a04f9b3d00a985c7da83ff81fbb324874bc5cf9))
+* **worktrees:** fetch the remote base before checkout ([#111](https://github.com/MrLightful/bear/issues/111)) ([686a67b](https://github.com/MrLightful/bear/commit/686a67bc33c56502bf74c7286ed3b7a3fbde9b20))
+
 ## [0.2.1](https://github.com/MrLightful/bear/compare/v0.2.0...v0.2.1) (2026-12-11)
 
 
