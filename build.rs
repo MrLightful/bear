@@ -71,5 +71,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rerun-if-changed=icons/bear.rc");
+        println!("cargo:rerun-if-changed=icons/bear.ico");
+        embed_resource::compile_for("icons/bear.rc", ["bear"], embed_resource::NONE)
+            .manifest_required()
+            .expect("embed the Bear icon");
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn main() {}

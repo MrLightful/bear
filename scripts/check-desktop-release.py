@@ -106,10 +106,15 @@ def check(output, *, package_only=False, dmg=False):
         installed = apps / bundle.name
         subprocess.run(["codesign", "--verify", "--strict", installed], check=True)
         contents = installed / "Contents"
+        icon = contents / "Resources/Bear.icns"
+        installed_info = plistlib.loads((contents / "Info.plist").read_bytes())
+        assert installed_info["CFBundleIconFile"] == icon.name
+        assert filecmp.cmp(icon, installer.ROOT / "icons/Bear.icns", shallow=False)
         files = {p.relative_to(contents).as_posix(): p.stat().st_size for p in contents.rglob("*") if p.is_file()}
         assert files.keys() == {
             "MacOS/bear", "Info.plist", "_CodeSignature/CodeResources",
             "Resources/LICENSE.txt", "Resources/Third-party notices.txt", "Resources/Rust-library.html",
+            "Resources/Bear.icns",
         }, sorted(files)
         executable = contents / "MacOS/bear"
         links = subprocess.check_output(["otool", "-L", executable], text=True).splitlines()[1:]

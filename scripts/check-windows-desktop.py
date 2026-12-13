@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Verify the Windows desktop subsystem and the PR command standard streams."""
+"""Verify the Windows desktop executable and the PR command standard streams."""
 
+import ctypes
+from ctypes import wintypes
 import json
 from pathlib import Path
 import struct
@@ -19,6 +21,24 @@ def check_subsystem(executable):
         binary.seek(header_offset + 4 + 20 + 68)
         (subsystem,) = struct.unpack("<H", binary.read(2))
         assert subsystem == 2, f"Expected Windows GUI subsystem, got {subsystem}"
+
+
+def check_icon(executable):
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.LoadLibraryExW.argtypes = (wintypes.LPCWSTR, wintypes.HANDLE, wintypes.DWORD)
+    kernel32.LoadLibraryExW.restype = wintypes.HMODULE
+    kernel32.FindResourceW.argtypes = (wintypes.HMODULE, ctypes.c_void_p, ctypes.c_void_p)
+    kernel32.FindResourceW.restype = wintypes.HANDLE
+    kernel32.FreeLibrary.argtypes = (wintypes.HMODULE,)
+
+    module = kernel32.LoadLibraryExW(str(executable), None, 0x02)  # LOAD_LIBRARY_AS_DATAFILE
+    if not module:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        # GPUI requests ID 1, stored as an RT_GROUP_ICON resource (14).
+        assert kernel32.FindResourceW(module, 1, 14), "Bear application icon missing"
+    finally:
+        kernel32.FreeLibrary(module)
 
 
 def check_pull_request_commands(executable, root):
@@ -70,5 +90,6 @@ def check_pull_request_commands(executable, root):
 if __name__ == "__main__":
     executable = Path(sys.argv[1]).resolve(strict=True)
     check_subsystem(executable)
+    check_icon(executable)
     with tempfile.TemporaryDirectory() as checkout:
         check_pull_request_commands(executable, Path(checkout))
