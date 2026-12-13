@@ -1745,7 +1745,7 @@ impl Desktop {
                             v.starter
                                 .update(cx, |input, cx| input.set_value(message, w, cx));
                         }
-                        let mut error = format!("Could not open {launch_name}. {error}");
+                        let mut error = format!("Could not open {launch_name}. {error:#}");
                         if saved_draft.is_none()
                             && project_id.is_some()
                             && let Err(cleanup) = v

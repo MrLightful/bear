@@ -107,13 +107,25 @@ def check(binary):
         git("add", "base-only.txt", "base-only-link.txt")
         git("commit", "-qm", "Default branch")
         default_commit = git("rev-parse", "HEAD")
-        git("update-ref", "refs/remotes/origin/main", default_commit)
-        git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
         git("switch", "-qc", "topic")
         git("rm", "-q", "base-only.txt", "base-only-link.txt")
         git("commit", "-qm", "Topic branch")
         topic_commit = git("rev-parse", "HEAD")
-        git("update-ref", "refs/remotes/origin/topic", topic_commit)
+        remote = root / "remote.git"
+        subprocess.run(["git", "init", "--bare", "-q", "-b", "main", remote], check=True)
+        git("remote", "add", "origin", str(remote))
+        git("push", "-q", "origin", "main", "topic")
+        git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
+        def advance_remote(branch, parent):
+            commit = git("-C", str(remote), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                         "-c", "commit.gpgSign=false", "commit-tree", f"{branch}^{{tree}}", "-p", parent,
+                         "-m", f"Remote {branch} update")
+            git("-C", str(remote), "update-ref", f"refs/heads/{branch}", commit)
+            return commit
+
+        remote_main = advance_remote("main", default_commit)
+        remote_topic = advance_remote("topic", topic_commit)
         (checkout / ".git" / "info" / "exclude").write_text("/fixture-tree/\n")
         (checkout / "fixture-tree" / "empty").mkdir(parents=True)
         (checkout / "fixture-tree" / "nested").mkdir()
@@ -291,6 +303,7 @@ def check(binary):
             "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty",
             default_commit, "--", committed_name,
         ], text=True)
+        topic_before_launches = git("rev-parse", "refs/heads/topic")
         run_window(binary, state, [
             {"click": "Resume queue"}, {"see": "Codex/Reviewed the staged result."},
             {"click": "Create"}, {"click": "Choose project"},
@@ -370,6 +383,32 @@ def check(binary):
         assert (checkout / name).read_text() == "42\n"
         assert not (checkout / other_name).exists()
 
+        with sqlite3.connect(state / "huggler.sqlite3") as db:
+            roots = dict(db.execute("SELECT t.name,p.root FROM thread t JOIN project p ON t.project=p.id"))
+        assert Path(roots["Implementation"]) == checkout.resolve()
+        for thread, expected_commit, expected_branch in [
+            ("Start from default base-only.txt", remote_main, "huggler/start-from-default-base-only-txt"),
+            ("Isolated review", remote_topic, "feature/review"),
+        ]:
+            worktree = Path(roots[thread])
+            assert worktree != checkout.resolve() and worktree.joinpath(".git").is_file()
+            assert subprocess.check_output(["git", "-C", worktree, "rev-parse", "HEAD"], text=True).strip() == expected_commit
+            assert subprocess.check_output(["git", "-C", worktree, "branch", "--show-current"], text=True).strip() == expected_branch
+        assert git("branch", "--show-current") == "topic"
+        assert git("rev-parse", "feature/review") == remote_topic
+        assert git("rev-parse", "refs/heads/main") == default_commit
+        assert git("rev-parse", "refs/heads/topic") == topic_before_launches
+
+        git("-C", str(remote), "update-ref", "-d", "refs/heads/topic")
+        worktrees = git("worktree", "list", "--porcelain")
+        run_window(binary, root / "failed-fetch-state", [
+            *launch_thread(checkout, "Missing remote base", branch="missing-remote-base", base="origin/topic")[:-1],
+            {"contains": "Could not fetch origin/topic"},
+            {"contains": "The remote no longer advertises refs/heads/topic."},
+        ], env)
+        assert git("worktree", "list", "--porcelain") == worktrees
+        assert not git("branch", "--list", "missing-remote-base")
+
         (checkout / other_name).write_text("first edit\n")
         run_window(binary, state, [
             {"click": "Changes tab"}, {"see": "All changes"}, {"see": f"Changed/{committed_name}"},
@@ -439,20 +478,6 @@ def check(binary):
         (checkout / name).write_text("staged change\n")
         git("add", "--", name)
         (checkout / name).write_text("later edit\n")
-        with sqlite3.connect(state / "huggler.sqlite3") as db:
-            roots = dict(db.execute("SELECT t.name,p.root FROM thread t JOIN project p ON t.project=p.id"))
-        assert Path(roots["Implementation"]) == checkout.resolve()
-        for thread, expected_commit, expected_branch in [
-            ("Start from default base-only.txt", default_commit, "huggler/start-from-default-base-only-txt"),
-            ("Isolated review", topic_commit, "feature/review"),
-        ]:
-            worktree = Path(roots[thread])
-            assert worktree != checkout.resolve() and worktree.joinpath(".git").is_file()
-            assert worktree.name.startswith(expected_branch.split("/")[-1] + "-")
-            assert subprocess.check_output(["git", "-C", worktree, "rev-parse", "HEAD"], text=True).strip() == expected_commit
-            assert subprocess.check_output(["git", "-C", worktree, "branch", "--show-current"], text=True).strip() == expected_branch
-        assert git("branch", "--show-current") == "topic"
-        assert git("rev-parse", "feature/review") == topic_commit
         git("branch", "checkout-review")
         conflicting = root / "conflicting"
         git("worktree", "add", "-qb", "ignored-file-conflict", str(conflicting))
