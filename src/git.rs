@@ -237,6 +237,67 @@ impl Branch {
             None => format!("From {}", self.name),
         }
     }
+
+    pub fn refresh_worktree_base(&self, root: &Path) -> Result<()> {
+        if !self.remote {
+            return Ok(());
+        }
+        let tracking = self
+            .reference
+            .strip_prefix("refs/remotes/")
+            .context("Expected a remote-tracking branch.")?;
+        let remotes = execute(git(root).arg("remote"))?;
+        let (remote, branch) = std::str::from_utf8(&remotes)?
+            .lines()
+            .filter_map(|remote| {
+                let branch = tracking.strip_prefix(remote)?.strip_prefix('/')?;
+                Some((remote, branch))
+            })
+            .max_by_key(|(remote, _)| remote.len())
+            .context("The branch has no configured remote.")?;
+        let key = format!("remote.{remote}.fetch");
+        let output = git(root).args(["config", "--get-all", &key]).output()?;
+        let refspecs = if output.status.code() == Some(1) {
+            Vec::new()
+        } else {
+            git_output(output)?
+        };
+        let source = std::str::from_utf8(&refspecs)?
+            .lines()
+            .find_map(|refspec| tracking_source(refspec, &self.reference))
+            .unwrap_or_else(|| format!("refs/heads/{branch}"));
+        // Resolve the branch on the remote first so a deleted branch is an
+        // ordinary lookup miss. Fetch the advertised commit if the ref moves.
+        let advertised = execute(git(root).args(["ls-remote", "--refs", "--", remote, &source]))?;
+        let oid = std::str::from_utf8(&advertised)?
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .find_map(|(oid, reference)| (reference == source).then_some(oid))
+            .with_context(|| format!("The remote no longer advertises {source}."))?;
+        let refspec = format!("+{oid}:{}", self.reference);
+        // Use only the explicit destination, even with custom fetch mappings.
+        execute(git(root).args([
+            "fetch",
+            "--no-tags",
+            "--no-prune",
+            "--no-recurse-submodules",
+            "--no-write-fetch-head",
+            "--refmap=",
+            "--",
+            remote,
+            &refspec,
+        ]))?;
+        Ok(())
+    }
+}
+
+fn tracking_source(refspec: &str, reference: &str) -> Option<String> {
+    let (source, destination) = refspec.trim_start_matches('+').split_once(':')?;
+    if let Some((prefix, suffix)) = destination.split_once('*') {
+        let branch = reference.strip_prefix(prefix)?.strip_suffix(suffix)?;
+        return Some(source.replacen('*', branch, 1));
+    }
+    (destination == reference).then(|| source.to_owned())
 }
 
 pub struct Branches {

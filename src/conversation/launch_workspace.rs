@@ -449,6 +449,7 @@ pub(super) fn prepare(
         report_stage(None);
         return Ok((source, false));
     };
+    refresh_worktree_base(&source.root, &base)?;
     let branch = if branch.is_empty() {
         WorktreeBranch::FromTitle(title)
     } else {
@@ -457,6 +458,11 @@ pub(super) fn prepare(
     report_stage(Some(WorktreeStage::Checkout));
     let project = runtime.allocate_workspace_on_branch(&source.id, &base.reference, branch)?;
     Ok((project, true))
+}
+
+fn refresh_worktree_base(root: &Path, base: &git::Branch) -> anyhow::Result<()> {
+    base.refresh_worktree_base(root)
+        .with_context(|| format!("Could not fetch {} for {}", base.name, root.display()))
 }
 
 pub(super) fn project_checkout_names(repositories: &[PathBuf]) -> Vec<PathBuf> {
@@ -511,6 +517,7 @@ impl ProjectWorktrees {
                     root.display()
                 )
             })?;
+            refresh_worktree_base(root, &base)?;
             sources.push((root, folder, base));
         }
 
