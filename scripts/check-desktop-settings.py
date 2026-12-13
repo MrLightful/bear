@@ -25,6 +25,34 @@ def check_background_notifications(executable):
     print("macOS delivered the completion notification while Bear was in the background")
 
 
+def check_app_updates(executable, state, env):
+    def release(tag):
+        return dict(env, HUGGLER_UI_APP_RELEASE=json.dumps({
+            "tag_name": tag, "draft": False, "prerelease": False,
+        }))
+
+    run_window(executable, state, [
+        {"resize": [640, 440]}, {"drag_x": ["Resize conversations", -100]},
+        {"right_of": ["Update Bear", "Bear logo"]},
+        {"same_line": ["Update Bear", "Bear logo"]},
+        {"click": "Update Bear"},
+        {"opened_url": "https://github.com/MrLightful/bear/releases/tag/v999.0.0"},
+        {"resize": [1120, 740]},
+        {"click": "Settings"}, {"click": "General"}, {"click": "Check for Updates"},
+        {"see": "Bear 999.0.0 is available to download."},
+        {"click": "Back to Settings"}, {"click": "Back to workspace"},
+        "check_for_updates", {"see": "View Release"}, {"click": "Back to workspace"},
+        {"click": "Open projects"}, {"click": "Add project"},
+        {"click": "Project name"}, {"type": "Draft"},
+        "check_for_updates", {"click": "Create project"}, {"see": "Attach repositories/Draft"},
+    ], release("v999.0.0"))
+    run_window(executable, state, [
+        {"key": "cmd-,"}, {"click": "General"}, {"see": "Bear is up to date."},
+        {"click": "Back to Settings"}, {"click": "Back to workspace"},
+        {"see": "Bear logo"}, {"absent": "Update Bear"},
+    ], release("v0.0.0"))
+
+
 def check_general(executable, state, env):
     env = dict(env, HUGGLER_CODEX=str(ROOT / "tests/fixtures/context-provider.py"))
     general = [{"key": "cmd-,"}, {"click": "General"}]
@@ -65,8 +93,10 @@ def check_general(executable, state, env):
         {"above": ["Codex/reply Send this first", "Codex/reply Edited follow-up"]},
         {"click": "Copy message"}, {"clipboard_text": "Recover this unsaved draft"},
         {"absent": notification},
-        *general, {"click": "Steer"}, {"click": "Agent notifications"}, {"click": "Keep awake while agents run"},
+        {"resize": [1120, 860]}, *general,
+        {"click": "Steer"}, {"click": "Agent notifications"}, {"click": "Keep awake while agents run"},
         {"click": "Back to Settings"}, {"click": "Back to workspace"},
+        {"resize": [1120, 740]},
         {"click": "Message"}, {"type": question_prompt}, {"key": "cmd-enter"}, {"see": "Dismiss questions"},
         {"click": "Message"}, {"type": "Steered follow-up"}, {"click": "Send follow-up"},
         {"see": "You/Steered follow-up"}, {"absent": "Queued"},
@@ -100,7 +130,7 @@ def check_general(executable, state, env):
         {"click": "Message"}, {"type": "After relaunch"}, {"key": "enter"}, {"type": "Second line"},
         {"key": "cmd-enter"}, {"see": "You/After relaunch\nSecond line"},
         {"see": "Codex/reply After relaunch\nSecond line"}, {"absent": notification},
-        *general, {"click": "Agent notifications"},
+        {"resize": [1120, 860]}, *general, {"click": "Agent notifications"},
     ], env)
     assert json.loads(prefs.read_text())["agentNotifications"] is False
 
@@ -595,6 +625,7 @@ def check(executable):
         with (checkout / ".git/info/exclude").open("a") as exclude:
             exclude.write("\n/frames.ndjson\n")
         env = dict(isolated_env(root), HUGGLER_CLAUDE_ACP=str(root / "missing-claude-agent"))
+        check_app_updates(executable, root / "updates", env)
         check_general(executable, root / "general", env)
         check_generated_titles(executable, root / "generated-titles", env)
         check_worktrees(executable, root / "worktrees", env)

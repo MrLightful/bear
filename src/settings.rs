@@ -18,6 +18,7 @@ mod worktrees;
 
 pub(crate) use setup::default_executable;
 
+use crate::app_updates::UpdateChecker;
 use crate::conversation::ProviderCatalog;
 use crate::paths::StoragePaths;
 use crate::ui::{
@@ -230,6 +231,7 @@ pub enum SettingsEvent {
 
 pub(crate) enum SettingsTarget<'a> {
     Overview,
+    AppUpdates,
     Projects,
     NewProject,
     Provider(&'a ProviderInstanceId),
@@ -284,6 +286,8 @@ pub struct Settings {
     prefs: Preferences,
     state: PathBuf,
     runtime: Arc<Huggler>,
+    pub(crate) update_checker: Entity<UpdateChecker>,
+    general_scroll: ScrollHandle,
     input: Entity<InputState>,
     providers: ProviderSettings,
     project_name: Option<Entity<InputState>>,
@@ -330,7 +334,7 @@ impl Settings {
         paths: &StoragePaths,
         runtime: Arc<Huggler>,
         load_error: Option<String>,
-        _executor: tokio::runtime::Handle,
+        executor: tokio::runtime::Handle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -350,12 +354,16 @@ impl Settings {
         .detach();
         let providers = ProviderSettings::new(Provider::Codex.key().into());
         let runtime_fields = RuntimeFields::new(window, cx);
+        #[cfg(unix)]
+        let machines = machines::Fields::new(executor.clone(), window, cx);
         Self {
             page: Page::default(),
             entry_page: Page::default(),
             prefs,
             state: paths.state_dir(),
             runtime,
+            update_checker: cx.new(|_| UpdateChecker::new(executor)),
+            general_scroll: ScrollHandle::new(),
             input,
             providers,
             project_name: None,
@@ -367,7 +375,7 @@ impl Settings {
             show_archived_projects: false,
             choosing_project_icon: false,
             #[cfg(unix)]
-            machines: machines::Fields::new(_executor, window, cx),
+            machines,
             model_catalog: None,
             catalog_subscription: None,
             advanced: false,
@@ -391,6 +399,20 @@ impl Settings {
                 if self.page != Page::Overview {
                     return;
                 }
+            }
+            SettingsTarget::AppUpdates => {
+                self.update_checker.update(cx, UpdateChecker::check);
+                if self.project_name.is_some()
+                    || self.project_editor.is_some()
+                    || self.action_editor.is_some()
+                {
+                    return;
+                }
+                self.show_page(Page::General, window, cx);
+                if self.page != Page::General {
+                    return;
+                }
+                self.general_scroll.set_offset(point(px(0.), px(0.)));
             }
             SettingsTarget::Projects => self.show_page(Page::Projects, window, cx),
             SettingsTarget::NewProject => {
@@ -423,6 +445,9 @@ impl Settings {
             return;
         }
         self.page = page;
+        if page == Page::General {
+            self.general_scroll.set_offset(point(px(0.), px(0.)));
+        }
         if page == Page::Worktrees {
             self.refresh_worktrees(cx);
         }
@@ -846,14 +871,18 @@ impl Settings {
             Page::Providers => self.provider_scroll_id(),
             _ => SharedString::from(self.page.title()),
         };
-        let scroll = window
-            .use_keyed_state(
-                (ElementId::from("settings-scroll"), scroll_id.clone()),
-                cx,
-                |_, _| ScrollHandle::new(),
-            )
-            .read(cx)
-            .clone();
+        let scroll = if self.page == Page::General {
+            self.general_scroll.clone()
+        } else {
+            window
+                .use_keyed_state(
+                    (ElementId::from("settings-scroll"), scroll_id.clone()),
+                    cx,
+                    |_, _| ScrollHandle::new(),
+                )
+                .read(cx)
+                .clone()
+        };
         let body = settings_column().py_5().gap_3().child(content).when_some(
             self.error.clone(),
             |panel, error| {

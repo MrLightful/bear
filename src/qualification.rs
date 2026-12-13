@@ -33,6 +33,7 @@ pub enum Step {
     ClipboardWrite(String),
     ClipboardImage(std::path::PathBuf),
     FileText(std::path::PathBuf, String),
+    CheckForUpdates,
     Resize([u16; 2]),
     Screenshot(screenshot::Screenshot),
     Type(String),
@@ -272,6 +273,10 @@ fn advance(step: &Step, window: &mut Window, cx: &mut App) -> bool {
         }
         Step::FileText(path, expected) => fs::read_to_string(path).as_ref().ok() == Some(expected),
         Step::FileSize(path, size) => fs::metadata(path).is_ok_and(|file| file.len() == *size),
+        Step::CheckForUpdates => {
+            window.dispatch_action(Box::new(crate::CheckForUpdates), cx);
+            true
+        }
         Step::ShowScrollbars => {
             gpui_component::Theme::global_mut(cx).scrollbar_show =
                 gpui_component::scroll::ScrollbarShow::Always;
