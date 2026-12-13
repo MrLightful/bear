@@ -3,6 +3,48 @@ use huggler::RunStatus;
 
 use std::time::Instant;
 
+impl Desktop {
+    pub(super) fn navigation_brand(&self, cx: &Context<Self>) -> Div {
+        h_flex()
+            .h_7()
+            .justify_center()
+            .gap_2()
+            .child(
+                control!(
+                    "Bear logo",
+                    svg()
+                        .path("icons/bear-wordmark.svg")
+                        .w_full()
+                        .h_6()
+                        .text_color(cx.theme().foreground)
+                )
+                .w(rems(5.25))
+                .min_w_0(),
+            )
+            .when_some(
+                self.update_checker.read(cx).available.as_ref(),
+                |brand, update| {
+                    let url = update.release_url.clone();
+                    brand.child(
+                        control!(
+                            "Update Bear",
+                            Button::new("update-bear")
+                                .small()
+                                .compact()
+                                .primary()
+                                .label("Update")
+                                .tooltip(format!("Download Bear {}", update.version))
+                                .on_click(move |_, _, cx| crate::app_updates::open_release(
+                                    &url, cx
+                                ))
+                        )
+                        .flex_shrink_0(),
+                    )
+                },
+            )
+    }
+}
+
 pub(super) struct ConversationCheckout {
     pub(super) root: PathBuf,
     pub(super) main_worktree: Option<PathBuf>,

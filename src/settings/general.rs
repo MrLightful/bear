@@ -1,4 +1,5 @@
 use super::*;
+use crate::app_updates::{self, CheckStatus};
 use gpui_component::switch::Switch;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,7 +40,7 @@ impl FollowUp {
 
 fn setting(
     title: &'static str,
-    description: &'static str,
+    description: impl Into<SharedString>,
     input: impl IntoElement,
     cx: &App,
 ) -> Div {
@@ -82,6 +83,55 @@ fn toggle(id: &'static str, title: &'static str, enabled: bool) -> Button {
 }
 
 impl Settings {
+    fn app_updates(&self, cx: &Context<Self>) -> Div {
+        let checker = self.update_checker.read(cx);
+        let status = match (checker.status, checker.available.as_ref()) {
+            (CheckStatus::Idle, _) => "Check GitHub for the latest release.".into(),
+            (CheckStatus::Checking, _) => "Checking for updates…".into(),
+            (CheckStatus::Checked, Some(update)) => {
+                format!("Bear {} is available to download.", update.version)
+            }
+            (CheckStatus::Checked, None) => "Bear is up to date.".into(),
+            (CheckStatus::Failed, _) => "Could not check GitHub for updates.".into(),
+        };
+        let release = match checker.available.as_ref() {
+            Some(update) => Some(("View Release", update.release_url.clone())),
+            None if checker.status == CheckStatus::Failed => {
+                Some(("View Releases", app_updates::RELEASES_URL.into()))
+            }
+            None => None,
+        };
+        let actions = h_flex().gap_2().child(control!(
+            "Check for Updates",
+            Button::new("check-for-app-updates")
+                .label("Check for Updates")
+                .small()
+                .disabled(checker.status == CheckStatus::Checking)
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.update_checker.update(cx, UpdateChecker::check);
+                }))
+        ));
+        let actions = actions.when_some(release, |actions, (label, url)| {
+            actions.child(control!(
+                label,
+                Button::new("view-app-release")
+                    .label(label)
+                    .primary()
+                    .small()
+                    .on_click(move |_, _, cx| app_updates::open_release(&url, cx))
+            ))
+        });
+        control!(
+            status.clone(),
+            setting(
+                concat!("Bear ", env!("CARGO_PKG_VERSION")),
+                status,
+                actions,
+                cx,
+            )
+        )
+    }
+
     pub(super) fn general(&self, cx: &Context<Self>) -> Div {
         let shortcuts = [SendShortcut::Enter, SendShortcut::CommandEnter].map(|shortcut| {
             let name = shortcut.label();
@@ -110,6 +160,7 @@ impl Settings {
                 )
             });
         v_flex().gap_5()
+            .child(setting_section("App updates", [self.app_updates(cx)], cx))
             .child(setting_section("Conversations", [
 setting("Send message with",
                 match self.prefs.send_shortcut {

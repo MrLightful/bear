@@ -13,6 +13,7 @@ macro_rules! control {
 }
 
 mod agent_instructions;
+mod app_updates;
 mod assets;
 mod changes;
 mod file_icons;
@@ -43,6 +44,7 @@ actions!(
     huggler_desktop,
     [
         Quit,
+        CheckForUpdates,
         OpenSettings,
         NewConversation,
         NewConversationWithSetup,
@@ -231,6 +233,7 @@ fn main() -> Result<()> {
                     MenuItem::action("Create", NewConversation),
                     MenuItem::action("Create with Setup…", NewConversationWithSetup),
                     MenuItem::action("Settings…", OpenSettings),
+                    MenuItem::action("Check for Updates…", CheckForUpdates),
                     MenuItem::action("Focus Message", FocusMessage),
                     MenuItem::action("Stop Current Thread", StopCurrentThread),
                     MenuItem::separator(),
@@ -320,6 +323,7 @@ fn main() -> Result<()> {
                 });
             });
         });
+        desktop_action::<CheckForUpdates>(window_handle, Desktop::check_for_updates, cx);
         desktop_action::<FocusMessage>(window_handle, Desktop::focus_message, cx);
         desktop_action::<ToggleConversations>(window_handle, Desktop::toggle_navigation, cx);
         desktop_action::<ToggleWorkspaceSidebar>(

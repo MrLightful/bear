@@ -165,6 +165,7 @@ impl WorkspaceTab {
 
 pub struct Desktop {
     settings: Entity<Settings>,
+    update_checker: Entity<crate::app_updates::UpdateChecker>,
     show_settings: bool,
     show_skills: bool,
     show_archive: bool,
@@ -295,6 +296,11 @@ impl Desktop {
         })
         .detach();
         settings.update(cx, |settings, cx| settings.refresh_provider_setup(cx));
+        let update_checker = settings.read(cx).update_checker.clone();
+        cx.observe(&update_checker, |_, _, cx| cx.notify()).detach();
+        if crate::app_updates::should_check_on_startup() {
+            update_checker.update(cx, crate::app_updates::UpdateChecker::check);
+        }
         cx.subscribe_in(
             &settings,
             window,
@@ -363,6 +369,7 @@ impl Desktop {
             thread_markers::ThreadMarkers::load(state.join("side-chat-requests"));
         let mut view = Self {
             settings,
+            update_checker,
             show_settings: false,
             show_skills: false,
             show_archive: false,
@@ -1229,6 +1236,10 @@ impl Desktop {
             .update(cx, |settings, cx| settings.opened(target, window, cx));
         self.settings.read(cx).focus.focus(window);
         cx.notify();
+    }
+
+    pub(crate) fn check_for_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings(SettingsTarget::AppUpdates, window, cx);
     }
 
     fn focus_workspace(&self, window: &mut Window, cx: &App) {
@@ -2718,15 +2729,7 @@ impl Render for Desktop {
                                 .flex_shrink_0()
                                 .p_3()
                                 .gap_3()
-                                .child(
-                                    h_flex().h_7().justify_center().child(
-                                        svg()
-                                            .path("icons/bear-wordmark.svg")
-                                            .w(rems(5.25))
-                                            .h_6()
-                                            .text_color(cx.theme().foreground),
-                                    ),
-                                )
+                                .child(self.navigation_brand(cx))
                                 .child(
                                     v_flex()
                                         .gap_1()

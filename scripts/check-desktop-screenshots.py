@@ -16,7 +16,7 @@ from desktop_check import ROOT, isolated_env, run_window, send_message
 def settings_steps(shot, checkout):
     return [
         {"click": "Settings"}, *shot("settings", "Appearance"),
-        {"click": "General"}, *shot("settings-general", "Keep awake while agents run"),
+        {"click": "General"}, *shot("settings-general", "Check for Updates"),
         {"click": "Back to Settings"}, {"click": "Appearance"}, *shot("settings-appearance", "Dark"),
         {"click": "Back to Settings"}, {"click": "Worktrees"},
         *shot("settings-worktrees", "Clean up worktrees now"),
