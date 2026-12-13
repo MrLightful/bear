@@ -16,6 +16,9 @@ VIAddVersionKey "FileVersion" "${BEAR_VERSION}"
 VIAddVersionKey "ProductVersion" "${BEAR_VERSION}"
 VIAddVersionKey "LegalCopyright" "Bear contributors"
 
+!define MUI_ICON "bear.ico"
+!define MUI_UNICON "bear.ico"
+
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH

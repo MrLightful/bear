@@ -57,6 +57,7 @@ def package(target):
                 raise ValueError(f"Bear ZIP did not contain a native {arch} executable")
 
         shutil.copy2(ROOT / "scripts" / "windows-installer.nsi", staging / "windows-installer.nsi")
+        shutil.copy2(ROOT / "icons" / "bear.ico", staging / "bear.ico")
         flag = "/" if os.name == "nt" else "-"
         subprocess.run(
             [makensis(), f"{flag}DBEAR_VERSION={version}", f"{flag}DBEAR_ARCH={arch}", "windows-installer.nsi"],

@@ -63,12 +63,16 @@ def assemble(bundle, executable, package, identifier, features):
         )
     if not minimum:
         raise ValueError("Unable to read deployment target from the executable")
-    write_notices(ROOT, contents / "Resources", triple, features)
+    resources = contents / "Resources"
+    write_notices(ROOT, resources, triple, features)
+    icon = ROOT / "icons/Bear.icns"
+    shutil.copy2(icon, resources / icon.name)
     version = package["version"].split("-", 1)[0].split("+", 1)[0]
     major, minor, patch = map(int, version.split("."))
     info = {
         "CFBundleExecutable": "bear", "CFBundleIdentifier": identifier,
         "CFBundleName": "Bear", "CFBundleDisplayName": "Bear", "CFBundlePackageType": "APPL",
+        "CFBundleIconFile": icon.name,
         "CFBundleShortVersionString": version,
         # Start above the legacy integer build numbers.
         "CFBundleVersion": f"{major + 4}.{minor}.{patch}",
