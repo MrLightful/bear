@@ -7,7 +7,7 @@ impl Desktop {
     pub(super) fn navigation_brand(&self, cx: &Context<Self>) -> Div {
         h_flex()
             .h_7()
-            .justify_center()
+            .justify_start()
             .gap_2()
             .child(
                 control!(
