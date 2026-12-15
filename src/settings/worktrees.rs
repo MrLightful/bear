@@ -24,10 +24,25 @@ impl Inventory {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Usage {
+    open: usize,
+    archived: bool,
+    side_chat: bool,
+}
+
+impl Usage {
+    fn include(&mut self, other: Self) {
+        self.open += other.open;
+        self.archived |= other.archived;
+        self.side_chat |= other.side_chat;
+    }
+}
+
 struct Worktree {
     path: PathBuf,
     branch: Option<String>,
-    conversations: usize,
+    usage: Usage,
     allocation: Option<Project>,
     cleanup: Option<(OrphanedWorktreeOutcome, String)>,
 }
@@ -41,9 +56,18 @@ enum Operation {
 
 fn inventory(runtime: &Huggler, prefs: &Preferences, managed_root: &Path) -> Result<Vec<Worktree>> {
     let mut checkouts = BTreeMap::new();
-    for thread in runtime.threads()? {
+    for thread in runtime.conversation_list()?.threads {
         match runtime.thread_checkout(&thread.id) {
-            Ok(path) => *checkouts.entry(path).or_insert(0) += 1,
+            Ok(path) => {
+                let usage = checkouts.entry(path).or_insert_with(Usage::default);
+                if thread.settled {
+                    usage.archived = true;
+                } else if crate::conversation::is_side_chat(&thread.id) {
+                    usage.side_chat = true;
+                } else {
+                    usage.open += 1;
+                }
+            }
             // The conversation may have been deleted since the list was read.
             Err(huggler::Error::Forbidden) => continue,
             Err(error) => return Err(error.into()),
@@ -75,7 +99,7 @@ fn inventory(runtime: &Huggler, prefs: &Preferences, managed_root: &Path) -> Res
         .chain(&managed)
         .collect::<std::collections::BTreeSet<_>>()
     {
-        if rows.contains_key(root) || repositories.contains(root) {
+        if rows.contains_key(root) || repositories.contains(root) || !root.is_dir() {
             continue;
         }
         let Ok((main, linked)) = git::linked_worktrees(root) else {
@@ -113,9 +137,9 @@ fn inventory(runtime: &Huggler, prefs: &Preferences, managed_root: &Path) -> Res
             .or_insert_with(|| Worktree::at(entry.path.clone()))
             .cleanup = Some((entry.outcome, entry.reason));
     }
-    for (path, count) in checkouts {
+    for (path, usage) in checkouts {
         if let Some(row) = rows.get_mut(&path) {
-            row.conversations += count;
+            row.usage.include(usage);
         } else if prefs.worktree_projects.contains_key(&path) {
             let mut linked = rows
                 .range_mut(path.clone()..)
@@ -124,16 +148,18 @@ fn inventory(runtime: &Huggler, prefs: &Preferences, managed_root: &Path) -> Res
                 .peekable();
             if linked.peek().is_some() {
                 for (_, row) in linked {
-                    row.conversations += count;
+                    row.usage.include(usage);
                 }
             } else {
                 let mut row = Worktree::at(path.clone());
-                row.conversations = count;
+                row.usage = usage;
                 rows.insert(path, row);
             }
         }
     }
-    Ok(rows.into_values().collect())
+    // Archiving retains a restore path even after Git removes the checkout.
+    // Keep missing orphan allocations visible for the separate cleanup action.
+    Ok(rows.into_values().filter(|row| row.visible()).collect())
 }
 
 impl Worktree {
@@ -141,16 +167,24 @@ impl Worktree {
         Self {
             path,
             branch: None,
-            conversations: 0,
+            usage: Usage::default(),
             allocation: None,
             cleanup: None,
         }
     }
 
+    fn visible(&self) -> bool {
+        self.usage.open > 0
+            || !self.usage.archived
+            || !fs::symlink_metadata(&self.path).is_err_and(|e| e.kind() == ErrorKind::NotFound)
+    }
+
     fn status(&self) -> String {
-        match self.conversations {
+        match self.usage.open {
             1 => "Used by 1 conversation".into(),
             count if count > 1 => format!("Used by {count} conversations"),
+            _ if self.usage.side_chat => "Used by a side chat".into(),
+            _ if self.usage.archived => "Archived · Worktree kept on disk".into(),
             _ => match &self.cleanup {
                 Some((OrphanedWorktreeOutcome::Removable, _)) => "Ready for cleanup".into(),
                 Some((_, reason)) => reason.clone(),
@@ -360,7 +394,9 @@ impl Settings {
                             }))
                     ))
                     .when_some(
-                        row.allocation.clone().filter(|_| row.conversations == 0),
+                        row.allocation
+                            .clone()
+                            .filter(|_| row.usage == Usage::default()),
                         |actions, project| {
                             actions.child(control!(
                                 format!("Remove worktree/{location}"),
@@ -377,7 +413,10 @@ impl Settings {
                     ),
             )
             .child(hint(location, cx).text_ellipsis())
-            .child(hint(row.status(), cx))
+            .child(control!(
+                format!("Worktree status/{}/{}", row.path.display(), row.status()),
+                hint(row.status(), cx)
+            ))
     }
 
     fn worktree_cleanup(&self, cx: &Context<Self>) -> Div {
@@ -469,4 +508,42 @@ fn cleanup_summary(report: &OrphanedWorktreeReport) -> String {
         parts.push(format!("retry later {failed}"));
     }
     format!("{}.", parts.join(", "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Usage, Worktree};
+    use anyhow::Result;
+    use std::fs;
+
+    #[test]
+    fn archive_reservations_are_hidden_until_a_checkout_exists() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let mut row = Worktree::at(temp.path().join("restored"));
+        row.usage.archived = true;
+        assert!(!row.visible());
+        fs::create_dir(&row.path)?;
+        assert!(row.visible());
+        assert_eq!(row.status(), "Archived · Worktree kept on disk");
+        Ok(())
+    }
+
+    #[test]
+    fn shared_checkout_counts_only_open_conversations() {
+        let mut row = Worktree::at("shared".into());
+        row.usage.archived = true;
+        row.usage.include(Usage {
+            side_chat: true,
+            ..Usage::default()
+        });
+        assert_eq!(row.status(), "Used by a side chat");
+        let open = Usage {
+            open: 1,
+            ..Usage::default()
+        };
+        row.usage.include(open);
+        assert_eq!(row.status(), "Used by 1 conversation");
+        row.usage.include(open);
+        assert_eq!(row.status(), "Used by 2 conversations");
+    }
 }

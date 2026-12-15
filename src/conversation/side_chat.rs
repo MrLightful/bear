@@ -11,7 +11,7 @@ const MULTIPLE_ID_PREFIX: &str = "bear-side-chat-v2:";
 const HISTORY_LIMIT: usize = 100;
 pub(super) const COMMANDS: [&str; 2] = ["/btw", "/side"];
 
-pub(super) fn is_side_chat(id: &ThreadId) -> bool {
+pub(crate) fn is_side_chat(id: &ThreadId) -> bool {
     side_chat_parent(id).is_some()
 }
 

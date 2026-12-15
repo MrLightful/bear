@@ -18,6 +18,7 @@ mod projects;
 mod pull_requests;
 mod queue;
 mod side_chat;
+pub(crate) use side_chat::is_side_chat;
 mod sidebar;
 mod skills;
 mod suggestions;
