@@ -10,6 +10,21 @@
 
 * Document how contributors should title pull requests and squash commits so Release Please can generate release notes. ([#105](https://github.com/MrLightful/bear/pull/105))
 
+## [0.4.0](https://github.com/MrLightful/bear/compare/v0.3.0...v0.4.0) (2026-12-15)
+
+
+### Features
+
+* **background:** keep apps running after agent replies ([#120](https://github.com/MrLightful/bear/issues/120)) ([671c184](https://github.com/MrLightful/bear/commit/671c184f9e33877e2e33e52a22d72700183d5819))
+
+
+### Bug Fixes
+
+* **ci:** consolidate Apple Silicon jobs ([#117](https://github.com/MrLightful/bear/issues/117)) ([9cdeafe](https://github.com/MrLightful/bear/commit/9cdeafed9a2d8cd70d78ff8f55fbd25c1f7d4c96))
+* **conversation:** normalize embedded image previews ([#116](https://github.com/MrLightful/bear/issues/116)) ([94596d4](https://github.com/MrLightful/bear/commit/94596d443e2c2fca30deabbacf2141ffb79c98a8))
+* **conversation:** unstash when sending a message ([#118](https://github.com/MrLightful/bear/issues/118)) ([8ab327e](https://github.com/MrLightful/bear/commit/8ab327e34c0bde09b446ec8f957fac04d2c8ab14))
+* **sidebar:** left-align the Bear wordmark ([#114](https://github.com/MrLightful/bear/issues/114)) ([d568506](https://github.com/MrLightful/bear/commit/d568506910af2a9548fac997c62c41f1633cddc7))
+
 ## [0.3.0](https://github.com/MrLightful/bear/compare/v0.2.1...v0.3.0) (2026-12-13)
 
 
