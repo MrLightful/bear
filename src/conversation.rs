@@ -1843,6 +1843,14 @@ impl Desktop {
             .take();
         self.prompt
             .update(cx, |input, cx| input.set_value("", window, cx));
+        if self.stash.contains(&thread.id)
+            && let Err(error) = self.stash.set(&thread.id, false)
+        {
+            self.report_error(
+                format!("Message submitted. Could not unstash conversation. {error}"),
+                cx,
+            );
+        }
         self.refresh(cx)
     }
 
