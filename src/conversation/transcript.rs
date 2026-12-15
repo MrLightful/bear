@@ -496,7 +496,13 @@ impl Desktop {
                 .filter(|(_, error)| error.after.is_none())
                 .map(|error| error_row(error, cx)),
         );
-        if self.checkout_unavailable
+        if self.checkout_unavailable && self.archive.pending.contains(&thread.id) {
+            tail.push(
+                v_flex()
+                    .w(response_width)
+                    .child(hint("Updating worktree…", cx)),
+            );
+        } else if self.checkout_unavailable
             && self
                 .runtime
                 .thread_checkout_is_archived(&thread.id)
@@ -507,11 +513,12 @@ impl Desktop {
                 "Reopen conversation",
                 Button::new("reopen-archived-conversation")
                     .label("Reopen conversation")
-                    .on_click(cx.listener(move |view, _, _, cx| {
+                    .on_click(cx.listener(move |view, _, window, cx| {
                         view.dispatch_archive_action(
                             id.clone(),
                             Action::SetSettled { settled: false },
                             None,
+                            window,
                             cx,
                         );
                     }))

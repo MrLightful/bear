@@ -683,6 +683,33 @@ def check_virtual_lists(binary):
     print("Virtualized Changes and Traces scroll, open rows, and load older traces")
 
 
+def check_archive_worktree(binary):
+    with tempfile.TemporaryDirectory(prefix="bear archive worktree ") as tmp:
+        root = Path(tmp)
+        checkout = root / "checkout"
+        state = root / "state"
+        subprocess.run(["git", "init", "-q", "-b", "main", checkout], check=True)
+        (checkout / "file.txt").write_text("original")
+        subprocess.run(["git", "-C", checkout, "add", "file.txt"], check=True)
+        subprocess.run(["git", "-C", checkout, "-c", "user.name=Fixture", "-c", "user.email=a@b",
+                        "-c", "commit.gpgsign=false", "commit", "-qm", "base"], check=True)
+        env = isolated_env(root)
+        env["HUGGLER_CODEX"] = str(ROOT / "tests/fixtures/desktop-coding-peer.py")
+        run_window(binary, state, [
+            *launch_thread(checkout, "Archive smoke"),
+            {"hover": "thread/Archive smoke"}, {"click": "Archive/Archive smoke"},
+            {"see": "Reopen conversation"}, {"click": "Reopen conversation"},
+            {"see": "thread/Archive smoke"}, {"click": "All files tab"},
+            {"see": "Workspace file/file.txt"},
+        ], env)
+        with sqlite3.connect(state / "huggler.sqlite3") as db:
+            path, settled = db.execute(
+                "SELECT root, settled FROM thread JOIN project ON project.id=thread.project"
+            ).fetchone()
+            assert not settled and Path(path).name.startswith("restored-")
+            assert (Path(path) / "file.txt").read_text() == "original"
+
+
 def check_background_process(binary, screenshot=None):
     with tempfile.TemporaryDirectory(prefix="bear background process ") as tmp:
         root = Path(tmp)
@@ -757,3 +784,4 @@ if __name__ == "__main__":
     check_virtual_lists(binary)
     check_background_agents(binary)
     check_background_process(binary)
+    check_archive_worktree(binary)

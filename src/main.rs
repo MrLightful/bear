@@ -34,7 +34,7 @@ mod conversation;
 mod qualification;
 
 use anyhow::{Context as _, Result};
-use conversation::Desktop;
+use conversation::{Desktop, archive_names};
 use gpui::{prelude::*, *};
 use gpui_component::{Root, WindowExt};
 use huggler::{Huggler, Provider};
@@ -171,6 +171,12 @@ fn main() -> Result<()> {
         executor.handle().clone(),
     )));
     let runtime = Arc::new(executor.block_on(Huggler::open(options))?);
+    // The runtime now holds the database owner lock. Reclaim legacy names
+    // before any workspace paths are cached by the desktop.
+    match archive_names::reclaim(&state, None) {
+        Ok(moves) => prefs.relocate_worktrees(&state, &moves),
+        Err(error) => eprintln!("Could not reclaim archived worktree names: {error:#}"),
+    }
     let cleanup_runtime = runtime.clone();
     let cleanup_state = paths.state_dir();
     executor.spawn(async move {

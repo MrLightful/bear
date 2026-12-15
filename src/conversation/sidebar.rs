@@ -799,14 +799,14 @@ impl Desktop {
                 })
                 .tooltip(action)
                 .disabled(!enabled)
-                .on_click(cx.listener(move |view, _, _, cx| {
+                .on_click(cx.listener(move |view, _, window, cx| {
                     cx.stop_propagation();
                     let action = if settled {
                         Action::SetSettled { settled: false }
                     } else {
                         Action::ArchiveConversation { merged_tip: None }
                     };
-                    view.dispatch_archive_action(target.clone(), action, None, cx);
+                    view.dispatch_archive_action(target.clone(), action, None, window, cx);
                 }))
         );
         control!(

@@ -205,6 +205,23 @@ impl Preferences {
         }
     }
 
+    pub(crate) fn relocate_worktrees(
+        &mut self,
+        state: &Path,
+        changes: &[crate::archive_names::Relocation],
+    ) {
+        let mut changed = false;
+        for change in changes {
+            if let Some(source) = self.worktree_projects.remove(&change.old) {
+                self.worktree_projects.insert(change.new.clone(), source);
+                changed = true;
+            }
+        }
+        if changed && let Err(error) = self.save(state) {
+            eprintln!("Could not update worktree projects: {error}");
+        }
+    }
+
     fn save(&self, state: &Path) -> Result<()> {
         let temp = tempfile::NamedTempFile::new_in(state)?;
         serde_json::to_writer_pretty(temp.as_file(), self)?;
@@ -493,6 +510,10 @@ impl Settings {
                 false
             }
         }
+    }
+
+    pub(crate) fn relocate_worktrees(&mut self, changes: &[crate::archive_names::Relocation]) {
+        self.prefs.relocate_worktrees(&self.state, changes);
     }
 
     fn persist(&mut self, prefs: Preferences, cx: &mut Context<Self>) -> bool {

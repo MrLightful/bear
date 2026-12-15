@@ -396,11 +396,12 @@ impl Desktop {
             .when(!columns.compact, |button| button.label("Reopen"))
             .tooltip("Reopen conversation")
             .disabled(self.archive.pending.contains(&id))
-            .on_click(cx.listener(move |view, _, _, cx| {
+            .on_click(cx.listener(move |view, _, window, cx| {
                 view.dispatch_archive_action(
                     id.clone(),
                     Action::SetSettled { settled: false },
                     None,
+                    window,
                     cx,
                 );
             }));
