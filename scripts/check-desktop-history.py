@@ -104,16 +104,23 @@ def check_stash(executable, checkout, env):
     (state / "preferences.json").write_text(json.dumps({"followUp": "steer"}))
     run_window(executable, state, [
         {"see": "Ready/" + title + "/New conversation"}, {"absent": "section/Stash/1"},
-        *send_message("stash while running"), {"see": "Working/" + title + "/Running"},
+        {"hover": "thread/" + title}, {"click": "Stash/" + title},
+        {"see": "Stash/" + title + "/Stashed"},
+        {"click": "Message"}, {"type": "draft"}, {"see": "Stash/" + title + "/Stashed"},
+        {"key": "cmd-a"}, {"type": "stash while running"}, {"key": "enter"},
+        {"see": "Working/" + title + "/Running"},
+        {"absent": "section/Stash/1"},
         {"hover": "thread/" + title}, {"click": "Stash/" + title},
         {"see": "Stash/" + title + "/Stashed"},
         {"click": "Message"}, {"type": "request input"}, {"click": "Send follow-up"},
         {"see": "Needs attention/" + title + "/Answer requested"},
         {"absent": "section/Stash/1"}, {"click": "Dismiss questions"},
-        {"see": "Codex/reply stash while running"}, {"see": "Stash/" + title + "/Stashed"},
-        {"hover": "thread/" + title}, {"click": "Unstash/" + title},
+        {"see": "Codex/reply stash while running"},
         {"see": "Ready/" + title + "/Completed"}, {"absent": "section/Stash/1"},
     ], dict(env, HUGGLER_CODEX=str(ROOT / "tests/fixtures/context-provider.py")))
+    run_window(executable, state, [
+        {"see": "Ready/" + title + "/Completed"}, {"absent": "section/Stash/1"},
+    ], env)
 
 
 def check_side_chat(executable, checkout, env):
