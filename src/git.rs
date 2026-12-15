@@ -104,7 +104,7 @@ struct WorkingTree {
     files: Vec<File>,
 }
 
-fn checkout_command(root: &Path) -> Command {
+pub(crate) fn checkout_command(root: &Path) -> Command {
     let mut cmd = Command::new("git");
     #[cfg(windows)]
     {

@@ -1,5 +1,6 @@
 mod agent_activity;
 mod archive;
+pub(crate) mod archive_names;
 mod attachments;
 mod backlog;
 mod bottom_panel;
@@ -17,6 +18,7 @@ mod projects;
 mod pull_requests;
 mod queue;
 mod side_chat;
+pub(crate) use side_chat::is_side_chat;
 mod sidebar;
 mod skills;
 mod suggestions;
@@ -209,7 +211,8 @@ pub struct Desktop {
     checkout_unavailable: bool,
     before: Option<HistoryCursor>,
     subscription: Option<Task<()>>,
-    background_updates: Option<Task<()>>,
+    jobs: crate::background::Session,
+    background_updates: Option<(Task<()>, Task<()>)>,
     side_chat_updates: Option<Task<()>>,
     command_log: Option<CommandLog>,
     expanded_activity: HashSet<(RunId, Option<String>)>,
@@ -259,6 +262,7 @@ impl Desktop {
         prefs: Preferences,
         load_error: Option<String>,
         agent_instructions: Arc<crate::agent_instructions::AgentInstructions>,
+        jobs: crate::background::Session,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -410,6 +414,7 @@ impl Desktop {
             checkout_unavailable: false,
             before: None,
             subscription: None,
+            jobs,
             background_updates: None,
             side_chat_updates: None,
             command_log: None,
@@ -501,7 +506,7 @@ impl Desktop {
         .detach();
         let restored = view.restore(window, cx);
         view.load_sidebar_checkouts(cx);
-        view.watch_merged_prs(cx);
+        view.watch_merged_prs(window, cx);
         #[cfg(target_os = "macos")]
         view.agent_activity
             .update_preferences(view.settings.read(cx).preferences(), &view.threads);
@@ -593,6 +598,7 @@ impl Desktop {
         thread: ThreadId,
         action: Action,
         pr: Option<archive::PullRequestLink>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let automatic = matches!(
@@ -613,6 +619,25 @@ impl Desktop {
             return;
         }
         let archiving = matches!(&action, Action::ArchiveConversation { .. });
+        let Ok(root) = self.runtime.thread_checkout(&thread) else {
+            self.report_error("Could not locate the conversation checkout.".into(), cx);
+            return;
+        };
+        if archiving
+            && self
+                .workspaces
+                .values()
+                .any(|w| w.root == root && w.documents.has_edits())
+        {
+            if !automatic {
+                self.report_error(
+                    "Save or discard editor changes before archiving.".into(),
+                    cx,
+                );
+            }
+            return;
+        }
+        let jobs = self.jobs.path().to_owned();
         if !self.archive.pending.insert(thread.clone()) {
             return;
         }
@@ -654,11 +679,36 @@ impl Desktop {
             };
             executor
                 .spawn_blocking(move || {
+                    if archiving
+                        && crate::background::jobs(&jobs, &root)
+                            .iter()
+                            .any(|j| j.outcome.is_none())
+                    {
+                        return Err(if automatic {
+                            huggler::Error::Busy
+                        } else {
+                            huggler::Error::Invalid(
+                                "Stop running background processes before archiving.".into(),
+                            )
+                        });
+                    }
                     runtime.dispatch(Command {
                         id: CommandId(Uuid::new_v4().to_string()),
                         thread_id: target.clone(),
                         action,
                     })?;
+                    let moves = if archiving
+                        && runtime
+                            .thread_checkout_is_archived(&target)
+                            .unwrap_or(false)
+                    {
+                        archive_names::reclaim(&state, Some(&root)).unwrap_or_else(|error| {
+                            eprintln!("Could not release archived name: {error:#}");
+                            Vec::new()
+                        })
+                    } else {
+                        Vec::new()
+                    };
                     let revision = if optimistic {
                         runtime.conversation_list().ok().map(|list| list.revision)
                     } else {
@@ -669,21 +719,21 @@ impl Desktop {
                     {
                         eprintln!("Could not save archive metadata: {error:#}");
                     }
-                    Ok::<_, huggler::Error>((metadata, revision))
+                    Ok::<_, huggler::Error>((metadata, revision, moves))
                 })
                 .await
                 .map_err(|error| huggler::Error::Worker(error.to_string()))?
         });
-        cx.spawn(async move |view, cx| {
+        cx.spawn_in(window, async move |view, cx| {
             let result = task
                 .await
                 .unwrap_or_else(|error| Err(huggler::Error::Worker(error.to_string())));
-            let _ = view.update(cx, |view, cx| {
+            let _ = view.update_in(cx, |view, window, cx| {
                 view.archive.pending.remove(&thread);
                 if optimistic {
                     // Keep hiding the row until the sidebar has a post-dispatch snapshot.
                     // A failed dispatch immediately exposes the latest summary again.
-                    let revision = result.as_ref().ok().and_then(|(_, revision)| *revision);
+                    let revision = result.as_ref().ok().and_then(|(_, revision, _)| *revision);
                     if let Some(revision) = revision.filter(|r| *r > view.archive.list_revision) {
                         view.archive
                             .optimistic_archives
@@ -692,7 +742,46 @@ impl Desktop {
                         view.archive.optimistic_archives.remove(&thread);
                     }
                 }
-                if let Ok((Some(metadata), _)) = &result {
+                if let Ok((_, _, moves)) = &result
+                    && !moves.is_empty()
+                {
+                    view.settings
+                        .update(cx, |settings, _| settings.relocate_worktrees(moves));
+                    view.sidebar_checkout_lookup = None;
+                    view.sidebar_checkouts.retain(|_, item| {
+                        !item
+                            .as_ref()
+                            .is_some_and(|item| moves.iter().any(|m| m.old == item.root))
+                    });
+                    view.load_sidebar_checkouts(cx);
+                    let ids = view
+                        .workspaces
+                        .iter()
+                        .filter(|(_, w)| moves.iter().any(|m| w.root == m.old))
+                        .map(|(id, _)| id.clone())
+                        .collect::<Vec<_>>();
+                    for id in ids {
+                        let result = view.ensure_workspace(&id, window, cx);
+                        view.report(result, cx);
+                    }
+                    view.watch_background_agents(cx);
+                    view.watch_pull_request(cx);
+                }
+                if !archiving
+                    && result.is_ok()
+                    && let Some(workspace) = view.workspaces.get(&thread)
+                {
+                    workspace.refresh_after_checkout_update(view.workspace_tab, cx);
+                    view.resolve_main_worktree(thread.clone(), cx);
+                    if view
+                        .current
+                        .as_ref()
+                        .is_some_and(|current| current.id == thread)
+                    {
+                        view.watch_pull_request(cx);
+                    }
+                }
+                if let Ok((Some(metadata), _, _)) = &result {
                     view.archive.metadata.insert(thread, Some(metadata.clone()));
                 }
                 let result = result.map(|_| ());
@@ -968,8 +1057,12 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> huggler::Result<()> {
-        if !self.workspaces.contains_key(id) {
-            let root = self.runtime.thread_checkout(id)?;
+        let root = self.runtime.thread_checkout(id)?;
+        if self
+            .workspaces
+            .get(id)
+            .is_none_or(|workspace| workspace.root != root)
+        {
             let state = self.selection_file.parent().expect("state directory");
             let repositories = launch_workspace::worktree_repositories(state, id, &root);
             let runtime = self.runtime.clone();
@@ -1078,6 +1171,17 @@ impl Desktop {
                 },
             )
             .detach();
+            if let Some(workspace) = self.workspaces.get_mut(id) {
+                workspace.documents.evict_media_previews(cx);
+                workspace.documents = DocumentTabs::default();
+                workspace.root = root;
+                workspace.changes = changes;
+                workspace.files = files;
+                workspace.agent_repositories_pending = true;
+                workspace.main_worktree = None;
+                self.resolve_main_worktree(id.clone(), cx);
+                return Ok(());
+            }
             let draft = cx.new(|cx| {
                 InputState::new(window, cx)
                     .auto_grow(2, 5)

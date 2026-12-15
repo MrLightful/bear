@@ -147,11 +147,11 @@ impl Desktop {
     }
 
     // The consumer owns the policy; dispatch revalidates eligibility in the store.
-    pub(super) fn watch_merged_prs(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn watch_merged_prs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let runtime = self.runtime.clone();
         let executor = self.executor.clone();
         let background = cx.background_executor().clone();
-        self.merged_pr_watch = Some(cx.spawn(async move |view, cx| {
+        self.merged_pr_watch = Some(cx.spawn_in(window, async move |view, cx| {
             loop {
                 let candidates = view.update(cx, |view, cx| {
                     if !view.settings.read(cx).preferences().auto_settle_merged_prs {
@@ -192,7 +192,7 @@ impl Desktop {
                         .unwrap_or(None);
                     if let Some((sequence, tip, pr)) = checked_sequence
                         && view
-                            .update(cx, |view, cx| {
+                            .update_in(cx, |view, window, cx| {
                                 if view.settings.read(cx).preferences().auto_settle_merged_prs
                                     && view.threads.iter().any(|thread| {
                                         thread.id == id
@@ -212,6 +212,7 @@ impl Desktop {
                                             merged_tip: Some(tip),
                                         },
                                         Some(archive::PullRequestLink::from(&pr)),
+                                        window,
                                         cx,
                                     );
                                 }

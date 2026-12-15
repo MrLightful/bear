@@ -16,6 +16,7 @@ Largely inspired by [Conductor](https://www.conductor.build/). Also by [T3 Code]
 - **Skills Explorer.** Browse and search for skills to use with your coding agent.
 - **Composer shortcuts.** Type `@` to include a file, `/` to choose a skill, or `#` to reference a GitHub pull request.
 - **`/btw` and `/side`.** Ask a quick question in a side chat that can pick up where the main conversation left off.
+- **Background processes.** Ask the agent to keep a local app or dev server running after it replies. Open **Background** to see recent output and stop it. Commands launched through Bear are shared across conversations in the same checkout and stop when Bear quits.
 - **Tool Call Traces.** Open a tool call to see what the agent sent and what came back.
 - **No accounts.** Use Bear without signing up. Bear has no analytics or tracking.
 

@@ -206,7 +206,22 @@ def check_worktrees(executable, state, env):
     open_worktrees = [{"key": "cmd-,"}, {"click": "Worktrees"}]
     finder = f"Open in Finder/{path}"
     remove = f"Remove worktree/{path}"
-    run_window(executable, state, [*open_worktrees, {"see": finder}, {"absent": remove}], env)
+    status = f"Worktree status/{path}/"
+    run_window(executable, state, [
+        *open_worktrees, {"see": finder}, {"see": status + "Used by 1 conversation"}, {"absent": remove},
+    ], env)
+
+    # An archived owner still protects files on disk without counting as active.
+    with sqlite3.connect(state / "huggler.sqlite3") as db:
+        db.execute("UPDATE thread SET settled=1 WHERE project=?", (project,))
+    run_window(executable, state, [
+        *open_worktrees, {"see": finder}, {"see": status + "Archived · Worktree kept on disk"},
+        {"absent": status + "Used by 1 conversation"}, {"absent": remove},
+    ], env)
+
+    # Keep startup cleanup from racing the manual removal checks below.
+    preferences = state / "preferences.json"
+    preferences.write_text(json.dumps({**json.loads(preferences.read_text()), "automaticWorktreeCleanup": False}))
 
     # Set up an unused allocation while Bear is closed.
     with sqlite3.connect(state / "huggler.sqlite3") as db:

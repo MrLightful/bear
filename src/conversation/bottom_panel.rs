@@ -1,4 +1,5 @@
 use super::{sidebar::PanelTransition, *};
+use crate::background;
 use crate::ui::{keyboard_scroll_area, section_title};
 use huggler::{Change, NativeChild, NativeThreadId, RunStatus};
 
@@ -41,6 +42,8 @@ pub(super) struct BottomPanel {
     transition: PanelTransition,
     focus: FocusHandle,
     header_focus: FocusHandle,
+    jobs: Vec<background::Job>,
+    stop_error: Option<(Uuid, String)>,
     agents: Vec<NativeChild>,
     agents_error: bool,
     selected_process: Option<ProcessId>,
@@ -57,6 +60,8 @@ impl BottomPanel {
             transition: PanelTransition::default(),
             focus: cx.focus_handle(),
             header_focus: cx.focus_handle(),
+            jobs: Vec::new(),
+            stop_error: None,
             agents: Vec::new(),
             agents_error: false,
             selected_process: None,
@@ -120,6 +125,7 @@ fn run_label(status: RunStatus) -> Option<&'static str> {
 
 #[derive(Clone, PartialEq, Eq)]
 enum ProcessId {
+    Job(Uuid),
     SubAgent(RunId, NativeThreadId),
     Conversation,
     SideChat(ThreadId),
@@ -132,6 +138,7 @@ impl ProcessId {
 
     fn element_id(&self) -> SharedString {
         match self {
+            Self::Job(id) => format!("job/{id}").into(),
             Self::SubAgent(run, thread) => format!("sub-agent/{}/{}", run.0, thread.0).into(),
             Self::Conversation => "conversation-agent".into(),
             Self::SideChat(thread) => format!("side-chat/{}", thread.0).into(),
@@ -159,7 +166,34 @@ impl Desktop {
         }
         panel.agents_error = false;
         let runtime = self.runtime.clone();
-        self.background_updates = Some(cx.spawn(async move |view, cx| {
+        let session = self.jobs.path().to_owned();
+        let root = self.workspaces[&id].root.clone();
+        let target = id.clone();
+        let jobs = cx.spawn(async move |view, cx| {
+            loop {
+                let session = session.clone();
+                let root = root.clone();
+                let snapshot = cx
+                    .background_executor()
+                    .spawn(async move { background::jobs(&session, &root) })
+                    .await;
+                let updated = view.update(cx, |view, cx| {
+                    let panel = &mut view.workspaces.get_mut(&target)?.bottom_panel;
+                    if panel.jobs != snapshot {
+                        panel.jobs = snapshot;
+                        cx.notify();
+                    }
+                    Some(())
+                });
+                if !matches!(updated, Ok(Some(()))) {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(500))
+                    .await;
+            }
+        });
+        let agents = cx.spawn(async move |view, cx| {
             let initial = cx
                 .background_executor()
                 .spawn({
@@ -210,7 +244,8 @@ impl Desktop {
                     }
                 });
             }
-        }));
+        });
+        self.background_updates = Some((agents, jobs));
     }
 
     fn background_processes<'a>(
@@ -229,6 +264,16 @@ impl Desktop {
                 message: agent.result.as_deref(),
             })
             .collect();
+        processes.extend(panel.jobs.iter().map(|job| BackgroundProcess {
+            id: ProcessId::Job(job.id),
+            name: &job.command,
+            status: match job.outcome.as_deref() {
+                None => "Running",
+                Some("Stopped") => "Stopped",
+                Some(_) => "Exited",
+            },
+            message: None,
+        }));
         if let Some(status) = thread
             .foreground_run
             .as_ref()
@@ -396,6 +441,44 @@ impl Desktop {
             format!("Background detail/{}", process.name),
             section_title(process.name.to_owned()),
         ));
+        if let ProcessId::Job(id) = process.id {
+            let panel = &self.workspaces[thread].bottom_panel;
+            let job = panel.jobs.iter().find(|job| job.id == id).unwrap();
+            let thread = thread.clone();
+            let status = job.outcome.as_deref().unwrap_or("Running");
+            return body
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(hint(format!("PID {} · {status}", job.pid), cx))
+                        .when(job.outcome.is_none(), |row| {
+                            row.child(control!(
+                                "Stop background process",
+                                Button::new("stop-background-job")
+                                    .small()
+                                    .label("Stop")
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        let result = background::stop(view.jobs.path(), id);
+                                        if let Some(workspace) = view.workspaces.get_mut(&thread) {
+                                            workspace.bottom_panel.stop_error =
+                                                result.err().map(|e| (id, e.to_string()));
+                                            cx.notify();
+                                        }
+                                    })),
+                            ))
+                        }),
+                )
+                .when_some(
+                    panel.stop_error.as_ref().filter(|(job, _)| *job == id),
+                    |body, (_, error)| body.child(hint(error.clone(), cx)),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .child(job.output.clone()),
+                );
+        }
         if let ProcessId::SideChat(side) = &process.id {
             let thread = thread.clone();
             let side = side.clone();

@@ -456,7 +456,16 @@ pub(super) fn prepare(
         WorktreeBranch::Exact(branch)
     };
     report_stage(Some(WorktreeStage::Checkout));
-    let project = runtime.allocate_workspace_on_branch(&source.id, &base.reference, branch)?;
+    let project = match runtime.allocate_workspace_on_branch(&source.id, &base.reference, branch) {
+        Err(huggler::Error::Invalid(message))
+            if message == "all short worktree names are in use" =>
+        {
+            // Every dictionary word can legitimately belong to an active or protected checkout.
+            let name = format!("work-{}", Uuid::new_v4().simple());
+            runtime.allocate_workspace_named(&source.id, &base.reference, &name, Some(branch))?
+        }
+        result => result?,
+    };
     Ok((project, true))
 }
 

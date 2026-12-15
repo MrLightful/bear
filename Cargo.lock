@@ -612,6 +612,7 @@ dependencies = [
  "reqwest",
  "resvg",
  "roxmltree",
+ "rusqlite",
  "rustix 1.1.6",
  "semver",
  "serde",
