@@ -7,6 +7,10 @@ on:
       ref:
         description: Git ref to package
         type: string
+      qualify:
+        description: Run desktop qualification on the Apple Silicon packaging runner
+        type: boolean
+        default: false
     outputs:
       package-count:
         description: Number of desktop packages expected from the matrix
@@ -76,6 +80,24 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-docs
           cargo install --locked cargo-about --version 0.9.1 --features cli
           cargo about --version
+      # Keep CI's macOS checks and Apple Silicon package on the same hosted runner.
+      - name: Install Rust formatting and lint tools
+        if: inputs.qualify && matrix.target == 'aarch64-apple-darwin'
+        run: rustup component add rustfmt clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: inputs.qualify && matrix.target == 'aarch64-apple-darwin'
+        with:
+          workspaces: . -> target/qualification
+          cache-bin: false
+      - name: Check formatting, lint, and run desktop unit tests
+        if: inputs.qualify && matrix.target == 'aarch64-apple-darwin'
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_TARGET_DIR: target/qualification
+        run: |
+          cargo fmt --manifest-path Cargo.toml -- --check
+          cargo clippy --locked --manifest-path Cargo.toml --features qualification --all-targets -- -D warnings
+          cargo test --locked --manifest-path Cargo.toml --features qualification
       - name: Build and verify the macOS ZIP and DMG
         if: runner.os == 'macOS'
         run: python scripts/check-desktop-release.py --package-only --dmg target/distribution

@@ -130,6 +130,8 @@ The Linux executable links against system libraries. On Ubuntu 24.04, install `l
 
 Desktop runtime qualification runs on macOS. Linux and Windows release jobs build the packages and run native provider setup unit tests. The Windows jobs also check startup in command mode and the pull-request command streams. The macOS packaging job uses `--package-only`. Run the command above in a macOS GUI session to also verify launch, database creation, and quit. [Release candidates workflow](../.github/workflows/release-candidates.yml)
 
+CI runs formatting, Clippy, and desktop unit tests in the Apple Silicon packaging job. If GitHub cancels the job before assigning a hosted runner, select **Re-run failed jobs** in the run summary to retry without rebuilding successful packages.
+
 ## Publish a desktop release
 
 Use [Conventional Commits](https://www.conventionalcommits.org/) on `main`. For squash merges, put the conventional prefix on the PR title. Use `feat:` for a feature, `fix:` for a fix, and `!` or a `BREAKING CHANGE:` footer for breaking changes.
