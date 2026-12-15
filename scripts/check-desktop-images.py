@@ -52,7 +52,7 @@ def main(executable):
             (checkout / "workspace chart.png").write_bytes(png)
             screenshot = checkout / ".context" / "desktop screenshot.png"
             screenshot.parent.mkdir()
-            screenshot.write_bytes(fixture_png(1200, 825))
+            screenshot.write_bytes(fixture_png(1200, 1000))
             (case / "outside.png").write_bytes(png)
             (checkout / "outside.png").symlink_to(case / "outside.png")
             embedded = base64.b64encode(png).decode()
@@ -63,13 +63,13 @@ def main(executable):
             streaming = f"{first}\n\n![Streamed web chart]({web_url})"
             text = (
                 f"{first}\n\n"
-                f"- [![Web chart][web]]({link})\n\n"
                 f"> ![Embedded chart](data:image/png;base64,{embedded})\n\n"
                 f"![Absolute checkout path]({absolute})\n\n"
-                f"![Desktop screenshot](<{screenshot}>)\n\n"
                 "![Outside checkout](outside.png)\n\n"
                 "![Missing chart](missing.png)\n\n"
                 '`![Code stays text](<workspace chart.png>)`\n\n'
+                f"![Desktop screenshot](<{screenshot}>)\n\n"
+                f"- [![Web chart][web]]({link})\n\n"
                 f"> [web]: {web_url}"
             )
             env = dict(
@@ -80,12 +80,15 @@ def main(executable):
             )
             state = case / "state"
             run_window(executable, state, [
+                {"resize": [1440, 900]},
                 *launch_thread(checkout, "Response images", current=True),
                 *send_message("Show the charts"),
                 {"see": "writing/" + streaming},
-                {"see": "response-image/Workspace chart"},
+                {"min_height": ["response-image/Workspace chart", 140]},
+                {"max_height": ["response-image/Workspace chart", 145]},
                 {"click": "load-response-image/Streamed web chart"},
                 {"see": "response-image/Streamed web chart"},
+                {"max_height": ["writing/" + streaming, 410]},
                 {"see": "Ready/Response images/Completed"},
                 {"see": "response-image/Web chart"},
                 {"click": "response-image/Web chart"},
@@ -98,9 +101,9 @@ def main(executable):
                 {"see": "response-image-status/Missing chart/Image unavailable"},
                 {"absent": "response-image/Code stays text"},
                 {"absent": "load-response-image/Web chart"},
-                {"resize": [1440, 900]},
-                {"min_height": ["response-image/Desktop screenshot", 460]},
+                {"min_height": ["response-image/Desktop screenshot", 475]},
                 {"max_height": ["response-image/Desktop screenshot", 485]},
+                {"max_height": ["Codex/" + text, 1390]},
                 {"click": "response-image/Desktop screenshot"},
                 {"see": "File tab/.context/desktop screenshot.png"},
                 {"see": "Rendered image"},
@@ -116,8 +119,8 @@ def main(executable):
                 {"see": "response-image/Web chart"},
                 {"resize": [640, 540]},
                 {"see": "response-image/Web chart"},
-                {"min_height": ["response-image/Web chart", 16]},
-                {"max_height": ["response-image/Web chart", 40]},
+                {"min_height": ["response-image/Web chart", 60]},
+                {"max_height": ["response-image/Web chart", 130]},
             ], env)
             assert requests == ["/chart", "/chart"], requests
         finally:
