@@ -237,16 +237,15 @@ pub(super) fn render(
         Preview::Loading => status(label, "Loading image…", cx),
         Preview::Ready(image) => {
             let size = image.size(0);
-            let width = size.width.0 as f32;
-            let height = size.height.0 as f32;
-            let ratio = width / height;
-            // Resolve the preview width cap and aspect ratio on the same box.
-            let mut frame = div()
+            let ratio = size.width.0 as f32 / size.height.0 as f32;
+            // The child's vertical padding uses the frame's resolved width,
+            // so it reserves exactly the height that the image will paint.
+            let frame = div()
                 .relative()
-                .w_full()
-                .max_w(px(width.min(ratio * 560.)))
-                .child(img(image.clone()).absolute().size_full());
-            frame.style().aspect_ratio = Some(ratio);
+                .w(px(640_f32.min(ratio * 480.)))
+                .max_w_full()
+                .child(div().pt(relative(ratio.recip())))
+                .child(img(image.clone()).absolute().top_0().left_0().size_full());
             #[cfg(all(feature = "qualification", target_os = "macos"))]
             let frame = crate::qualification::observe(
                 SharedString::from(format!("response-image/{label}")),
