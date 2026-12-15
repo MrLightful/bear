@@ -27,14 +27,19 @@ Append the block at the very end on its own line, without a code fence or any te
 
 #[derive(Debug)]
 pub(crate) struct AgentInstructions {
+    base: String,
     with_suggestions: String,
     prompt_suggestions: AtomicBool,
 }
 
 impl AgentInstructions {
-    pub(crate) fn new(prompt_suggestions: bool) -> Self {
+    pub(crate) fn new(prompt_suggestions: bool, launcher: String) -> Self {
+        let base = format!(
+            "{BEAR_INSTRUCTIONS}\n\nFor local apps, dev servers, and other processes that should keep running after your reply, run `{launcher} PROGRAM [ARGS...]` from the checkout root using your shell tool. Run the program in foreground mode without & or nohup. For a subdirectory or pipeline use sh -c with a quoted script. Bear tracks these commands in Background until they exit, the user stops them, or Bear quits. Check readiness before reporting success. The returned task directory contains recent output in output and the final status in exit. To stop the task, create an empty file named stop there."
+        );
         Self {
-            with_suggestions: format!("{BEAR_INSTRUCTIONS}\n\n{FOLLOW_UP_INSTRUCTIONS}"),
+            with_suggestions: format!("{base}\n\n{FOLLOW_UP_INSTRUCTIONS}"),
+            base,
             prompt_suggestions: AtomicBool::new(prompt_suggestions),
         }
     }
@@ -49,7 +54,7 @@ impl huggler::AgentText for AgentInstructions {
         Some(if self.prompt_suggestions.load(Ordering::Relaxed) {
             &self.with_suggestions
         } else {
-            BEAR_INSTRUCTIONS
+            &self.base
         })
     }
 }

@@ -51,6 +51,7 @@ for line in sys.stdin:
         assert Path(subprocess.check_output(
             ["git", "rev-parse", "--show-toplevel"], text=True).rstrip("\n")) == Path.cwd()
         assert not params.get("ephemeral", False)
+        instructions = params.get("developerInstructions", "")
         approval_policy = params["approvalPolicy"]
         assert approval_policy in ("on-request", "never", full_access_policy)
         if approval_policy == full_access_policy:
@@ -63,6 +64,14 @@ for line in sys.stdin:
         emit(id=frame["id"], result={"thread": {"id": session}, "model": "fixture-model"})
     elif method == "turn/start":
         prompt = params["input"][0]["text"]
+        if prompt == "Start the test app.":
+            turn = str(uuid4())
+            emit(id=frame["id"], result={"turn": {"id": turn}})
+            launcher, = [block for block in instructions.split("`") if " --background " in block]
+            command = shlex.split(launcher.removesuffix(" PROGRAM [ARGS...]"))
+            subprocess.run([*command, "sh", "app.sh"], check=True, capture_output=True, timeout=5)
+            complete("Started the test app.")
+            continue
         if prompt.startswith("Inspect [#"):
             assert prompt == "Inspect [#25](https://github.com/fixture/project/pull/25) please."
             turn = str(uuid4())

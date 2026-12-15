@@ -683,6 +683,30 @@ def check_virtual_lists(binary):
     print("Virtualized Changes and Traces scroll, open rows, and load older traces")
 
 
+def check_background_process(binary, screenshot=None):
+    with tempfile.TemporaryDirectory(prefix="bear background process ") as tmp:
+        root = Path(tmp)
+        checkout = root / "checkout"
+        subprocess.run(["git", "init", "-q", "-b", "main", checkout], check=True)
+        (checkout / "app.sh").write_text("echo 'Listening on localhost'\nexec sleep 60\n")
+        env = isolated_env(root)
+        env["HUGGLER_CODEX"] = str(ROOT / "tests/fixtures/desktop-coding-peer.py")
+        running = "Background process/sh app.sh · Running"
+        run_window(binary, root / "state", [
+            *launch_thread(checkout, "Test app", current=True),
+            *send_message("Start the test app."),
+            {"see": "Codex/Started the test app."},
+            {"click": "Background tab"}, {"see": running},
+            {"click": "Traces tab"}, {"click": "Background tab"},
+            {"click": running}, {"see": "Stop background process"},
+            *([{"screenshot": {"name": "Background app", "path": str(screenshot)}}]
+              if screenshot else []),
+            {"click": "Stop background process"},
+            {"see": "Background process/sh app.sh · Stopped"},
+            {"absent": "Stop background process"},
+        ], env)
+
+
 def check_background_agents(binary, screenshot=None):
     with tempfile.TemporaryDirectory(prefix="bear background agents ") as tmp:
         root = Path(tmp)
@@ -732,3 +756,4 @@ if __name__ == "__main__":
     check_transcript(binary)
     check_virtual_lists(binary)
     check_background_agents(binary)
+    check_background_process(binary)

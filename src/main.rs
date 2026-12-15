@@ -15,6 +15,7 @@ macro_rules! control {
 mod agent_instructions;
 mod app_updates;
 mod assets;
+mod background;
 mod changes;
 mod file_icons;
 mod fonts;
@@ -64,9 +65,20 @@ actions!(
 
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
-    if let Some(mode @ ("--inspect-pull-request" | "--publish-pull-request")) =
-        args.next().as_deref().and_then(std::ffi::OsStr::to_str)
+    if let Some(
+        mode @ ("--background"
+        | "--supervise"
+        | "--inspect-pull-request"
+        | "--publish-pull-request"),
+    ) = args.next().as_deref().and_then(std::ffi::OsStr::to_str)
     {
+        if mode == "--supervise" {
+            let result = background::supervise(args);
+            if let Err(error) = &result {
+                println!("Error {error:#}");
+            }
+            return result;
+        }
         #[cfg(windows)]
         {
             use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
@@ -74,6 +86,9 @@ fn main() -> Result<()> {
             // SAFETY: This runs before startup creates threads or uses standard I/O.
             // A parent without a console can still supply redirected streams.
             unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+        }
+        if mode == "--background" {
+            return background::launch(args);
         }
         let target = args
             .next()
@@ -114,8 +129,10 @@ fn main() -> Result<()> {
     };
     let mut options = paths.runtime_options()?;
     options.agent_tools = true;
+    let jobs = background::Session::new()?;
     let agent_instructions = Arc::new(agent_instructions::AgentInstructions::new(
         prefs.shows_prompt_suggestions(),
+        jobs.launcher()?,
     ));
     options.output.text = agent_instructions.clone();
     options.codex.workspace_write = true;
@@ -292,6 +309,7 @@ fn main() -> Result<()> {
                             prefs,
                             load_error,
                             agent_instructions,
+                            jobs,
                             window,
                             cx,
                         )
