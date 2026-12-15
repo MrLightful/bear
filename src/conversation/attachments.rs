@@ -2,6 +2,7 @@ mod inline;
 
 use super::*;
 use anyhow::{Context as _, ensure};
+use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use huggler::{Attachment, MessageId};
 pub(super) use inline::Direction;
 use inline::{Insertion, reference, references, replace_range, selection_range};
@@ -1175,20 +1176,54 @@ impl Desktop {
         }
         .read(cx)
         .value();
-        control!(
-            "Attach files",
-            Button::new("attach-files")
-                .ghost()
-                .small()
-                .icon(IconName::Plus)
-                .tooltip("Attach files")
-                .disabled(
-                    self.launching.is_some()
-                        || draft.loading
-                        || draft.active(&text).count() >= Attachment::MAX_FILES
+        let files_disabled = self.launching.is_some()
+            || draft.loading
+            || draft.active(&text).count() >= Attachment::MAX_FILES;
+        let button = Button::new("attach-files")
+            .ghost()
+            .small()
+            .icon(IconName::Plus);
+        if let Some(repositories) = self
+            .current
+            .as_ref()
+            .and_then(|thread| self.project_access_menu(thread, cx))
+        {
+            let view = cx.weak_entity();
+            control!(
+                "Add attachments",
+                button.tooltip("Add attachments").dropdown_menu_with_anchor(
+                    Corner::BottomRight,
+                    move |menu, window, cx| {
+                        let view = view.clone();
+                        let repositories = repositories.clone();
+                        menu.item(
+                            PopupMenuItem::element(|_, _| {
+                                control!("Attach files", div().child("Attach files"))
+                            })
+                            .disabled(files_disabled)
+                            .on_click(move |_, window, cx| {
+                                let _ =
+                                    view.update(cx, |view, cx| view.pick_attachments(window, cx));
+                            }),
+                        )
+                        .submenu(
+                            "Attach repository",
+                            window,
+                            cx,
+                            move |menu, _, _| repositories.populate(menu),
+                        )
+                    }
                 )
-                .on_click(cx.listener(|view, _, window, cx| view.pick_attachments(window, cx)))
-        )
+            )
+        } else {
+            control!(
+                "Attach files",
+                button
+                    .tooltip("Attach files")
+                    .disabled(files_disabled)
+                    .on_click(cx.listener(|view, _, window, cx| view.pick_attachments(window, cx)))
+            )
+        }
     }
 
     fn composer_pill_ranges(&self, text: &str) -> Vec<(std::ops::Range<usize>, usize)> {

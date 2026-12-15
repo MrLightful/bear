@@ -43,21 +43,26 @@ def check_cross_project(executable, root, checkout, env):
     }))
     allow = f"Allow Destination ({destination.resolve()})"
     revoke = f"Revoke Destination ({destination.resolve()})"
+    attachment = checkout / "notes.txt"
+    attachment.write_text("File picker fixture")
+    repositories = [{"click": "Add attachments"}, {"key": "up"}]
     run_window(executable, state, [
         *launch_thread(checkout, "Source", "Claude Agent", current=True),
-        {"absent": "Project access"},
+        {"see": "Attach files"}, {"absent": "Add attachments"},
         *send_message("Exercise cross-project launch"),
         {"see": "permission/allow_once"},
-        {"click": "Project access"}, {"see": f"Allow Destination ({other.resolve()})"},
-        {"click": allow},
-        {"click": "Project access"}, {"see": revoke}, {"key": "escape"},
+        {"absent": "Project access"},
+        {"next_file_selection": [str(attachment)]},
+        {"click": "Add attachments"}, {"click": "Attach files"},
+        {"see": "Remove notes.txt"}, {"click": "Remove notes.txt"},
+        *repositories, {"see": f"Allow Destination ({other.resolve()})"}, {"click": allow},
         {"click": "permission/allow_once"},
         {"see": "thread/Cross-project conversation"},
         {"see": "permission/allow_once"},
-        {"click": "Project access"}, {"click": revoke},
+        *repositories, {"click": revoke},
         {"click": "permission/allow_once"},
         {"see": "Claude Agent/Verified cross-project access"},
-        {"absent": "Project access"},
+        {"see": "Attach files"}, {"absent": "Add attachments"},
     ], env)
 
 

@@ -1,5 +1,5 @@
 use super::*;
-use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use huggler::{Project, ProjectId, application::AgentProjectAccess};
 
 #[derive(Default)]
@@ -14,18 +14,67 @@ struct ProjectGrant {
     project: ProjectId,
 }
 
+#[derive(Clone)]
 struct Destination {
     root: PathBuf,
     title: String,
     granted: bool,
 }
 
+#[derive(Clone)]
+pub(super) struct ProjectAccessMenu {
+    view: WeakEntity<Desktop>,
+    thread: ThreadId,
+    run: RunId,
+    destinations: Vec<Destination>,
+    title_counts: HashMap<String, usize>,
+    registering: bool,
+}
+
+impl ProjectAccessMenu {
+    pub(super) fn populate(&self, mut menu: PopupMenu) -> PopupMenu {
+        for destination in &self.destinations {
+            let Destination {
+                root,
+                title,
+                granted,
+            } = destination;
+            let action = if *granted { "Revoke" } else { "Allow" };
+            let mut label = format!("{action} {title}");
+            if self.title_counts[title] > 1 {
+                label.push_str(&format!(" ({})", root.display()));
+            }
+            let (view, thread, run) = (self.view.clone(), self.thread.clone(), self.run.clone());
+            let root = root.clone();
+            let title = (!*granted).then(|| title.clone());
+            menu = menu.item(
+                PopupMenuItem::element(move |_, _| {
+                    control!(label.clone(), div().child(label.clone()))
+                })
+                .disabled(self.registering)
+                .on_click(move |_, _, cx| {
+                    let _ = view.update(cx, |view, cx| {
+                        view.change_project_access(
+                            thread.clone(),
+                            run.clone(),
+                            root.clone(),
+                            title.clone(),
+                            cx,
+                        );
+                    });
+                }),
+            );
+        }
+        menu
+    }
+}
+
 impl Desktop {
-    pub(super) fn project_access_control(
+    pub(super) fn project_access_menu(
         &self,
         thread: &ConversationDetail,
         cx: &Context<Self>,
-    ) -> Option<Div> {
+    ) -> Option<ProjectAccessMenu> {
         let run = thread.foreground_run.as_ref()?;
         if run.status.terminal() {
             return None;
@@ -94,59 +143,14 @@ impl Desktop {
         for destination in &destinations {
             *title_counts.entry(destination.title.clone()).or_insert(0) += 1;
         }
-        let view = cx.weak_entity();
-        let thread = thread.id.clone();
-        let run = run.id.clone();
-        Some(
-            control!(
-                "Project access",
-                Button::new("project-access")
-                    .small()
-                    .compact()
-                    .ghost()
-                    .label("Project access")
-                    .dropdown_caret(true)
-                    .disabled(workspace.project_access.registering)
-                    .tooltip(
-                        "Allow this run to discover a repository and launch a conversation there"
-                    )
-                    .dropdown_menu_with_anchor(Corner::BottomRight, move |mut menu, _, _| {
-                        for destination in &destinations {
-                            let Destination {
-                                root,
-                                title,
-                                granted,
-                            } = destination;
-                            let action = if *granted { "Revoke" } else { "Allow" };
-                            let mut label = format!("{action} {title}");
-                            if title_counts[title] > 1 {
-                                label.push_str(&format!(" ({})", root.display()));
-                            }
-                            let (view, thread, run) = (view.clone(), thread.clone(), run.clone());
-                            let root = root.clone();
-                            let title = (!*granted).then(|| title.clone());
-                            menu = menu.item(
-                                PopupMenuItem::element(move |_, _| {
-                                    control!(label.clone(), div().child(label.clone()))
-                                })
-                                .on_click(move |_, _, cx| {
-                                    let _ = view.update(cx, |view, cx| {
-                                        view.change_project_access(
-                                            thread.clone(),
-                                            run.clone(),
-                                            root.clone(),
-                                            title.clone(),
-                                            cx,
-                                        );
-                                    });
-                                }),
-                            );
-                        }
-                        menu
-                    })
-            )
-            .flex_shrink_0(),
-        )
+        Some(ProjectAccessMenu {
+            view: cx.weak_entity(),
+            thread: thread.id.clone(),
+            run: run.id.clone(),
+            destinations,
+            title_counts,
+            registering: workspace.project_access.registering,
+        })
     }
 
     fn change_project_access(

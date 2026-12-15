@@ -2503,7 +2503,6 @@ impl Desktop {
                             .gap_2()
                             .child(self.model_control(cx))
                             .child(div().flex_1().min_w_0())
-                            .children(self.project_access_control(thread, cx))
                             .child(self.mcp_status_control(window, cx))
                             .child(
                                 h_flex()
