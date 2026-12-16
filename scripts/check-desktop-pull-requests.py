@@ -2,6 +2,7 @@
 """Drive the native PR actions with a local GitHub fixture and a scripted Codex peer."""
 from http.server import BaseHTTPRequestHandler
 import json
+import shlex
 import sqlite3
 from pathlib import Path
 import subprocess
@@ -179,6 +180,14 @@ class GitHubHandler(BaseHTTPRequestHandler):
             with self.server.lock:
                 scenario = json.loads(self.server.fixture.read_text())
                 changing = isinstance(scenario, dict) and "fixture_change" in scenario
+                terminal_ready = scenario.get("terminal_ready") if isinstance(scenario, dict) else None
+            if terminal_ready:
+                # Return the merged PR only after the workspace shell is running.
+                ready = Path(terminal_ready)
+                deadline = time.monotonic() + 10
+                while not ready.exists() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                assert ready.exists()
             if changing:
                 # Both the selected-PR watcher and auto-settlement watcher must
                 # snapshot the old checkout before the fixture changes it.
@@ -596,7 +605,8 @@ def check_settlement(binary, state, checkout, env, fixture, pr):
 
     # Leave one conversation unselected; the policy must cover it too.
     show(pr, *launch_thread(checkout, "Background", current=True),
-         *launch_thread(checkout, "Selected", current=True))
+         *launch_thread(checkout, "Selected", current=True),
+         *send_message("Review the staged result."), {"see": "Ready/Selected/Completed"})
     merged = dict(pr, state="MERGED")
     show(merged, {"see": "Merged"})
     assert_settled(False)
@@ -614,7 +624,11 @@ def check_settlement(binary, state, checkout, env, fixture, pr):
 
     show(dict(pr, state="CLOSED"), {"see": "PR closed"})
     assert_settled(False)
-    show(merged, {"see": "section/Archived/2"})
+    ready = fixture.with_name("terminal-ready")
+    show(dict(merged, terminal_ready=str(ready)),
+         {"click": "Terminal tab"}, {"see": "Terminal grid"},
+         {"type": f"touch {shlex.quote(str(ready))}"}, {"key": "enter"},
+         {"see": "section/Archived/2"}, {"see": "No terminals open"}, {"absent": "Terminal grid"})
     assert_settled(True)
     show(merged, {"click": "section/Archived/2"}, {"see": "Archived conversations"},
          {"see": "archived-changes/Some((2, 1))"}, {"see": "archived-project/repository"},
