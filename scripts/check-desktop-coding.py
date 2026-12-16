@@ -724,12 +724,18 @@ def check_background_process(binary, screenshot=None):
             *send_message("Start the test app."),
             {"see": "Codex/Started the test app."},
             {"click": "Background tab"}, {"see": running},
+            {"see": "Background group/Active"},
             {"click": "Traces tab"}, {"click": "Background tab"},
             {"click": running}, {"see": "Stop background process"},
+            {"see": "Background command output"},
+            {"above": ["Stop background process", "Background command output"]},
             *([{"screenshot": {"name": "Background app", "path": str(screenshot)}}]
               if screenshot else []),
             {"click": "Stop background process"},
             {"see": "Background process/sh app.sh · Stopped"},
+            {"see": "Background group/Finished"},
+            {"absent": "Background group/Active"},
+            {"see": "Background command output"},
             {"absent": "Stop background process"},
         ], env)
 
@@ -749,11 +755,13 @@ def check_background_agents(binary, screenshot=None):
         checker = "Background process//root/checker · Completed"
         run_window(binary, state, [
             *launch_thread(checkout, "Background review", current=True),
-            {"click": "Background tab"}, {"see": "No active processes"},
+            {"click": "Background tab"}, {"see": "No background activity yet"},
             *send_message("Delegate the review."),
             {"see": f"{reviewer} · Running"},
+            {"click": f"{reviewer} · Running"},
             {"see": "Background detail//root/reviewer"},
             {"see": checker},
+            {"above": ["Background group/Active", "Background group/Finished"]},
             {"see": "Background detail//root/reviewer"},
             {"see": "Codex/The review is delegated."},
             {"see": reply}, {"absent": checker_reply},
@@ -768,6 +776,8 @@ def check_background_agents(binary, screenshot=None):
         run_window(binary, state, [
             {"click": "thread/Background review"},
             {"click": "Background tab"},
+            {"see": "Background group/Finished"},
+            {"right_of": ["Background process details", "Background process list"]},
             {"click": f"{reviewer} · Completed"},
             {"see": reply}, {"absent": checker_reply},
         ], env)
