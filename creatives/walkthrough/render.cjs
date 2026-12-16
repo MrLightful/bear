@@ -150,7 +150,7 @@ function frame(time) {
     box(left, top, width, height, radius, '#100e0d')
     g.clip()
     let [cx, cy, endScale] = tween(camera)
-    const z = mix(mix(start, endScale, travel), 0.95, back) * (1 - 0.24 * close)
+    const z = mix(mix(start, endScale * 0.84, travel), 0.95, back) * (1 - 0.24 * close)
     const dx =
         left +
         mix(travel * Math.min(0, Math.max(W - 1440 * z, W / 2 - cx * z)), (width - 1440 * z) / 2, back),
@@ -245,14 +245,14 @@ const shots = require('./chapters.json').map(([at, ...rest]) => [at - offset, ..
 const files = ['demo']
 const camera = [
   [0, 274, 157, 2.08],
-  [-10.36, 0.71, 587, 206, 2.18],
+  [-10.36, 0.71, 458, 180, 2.18],
   [-7.74, 0.78, 284, 174, 2.13],
   [-6.91, 0.73, 691, 368, 2.16],
   [-3.87, 0.67, 691, 211, 2.1],
   [-1.76, 0.8, 710, 288, 2.14],
   [-0.25, 0.94, 160, 375, 2.26],
   [4.8, 0.9, 695, 515, 2.12],
-  [9.85, 0.7, 695, 525, 2.12],
+  [9.85, 0.7, 695, 515, 2.12],
   [12.99, 0.89, 1270, 599, 2.85],
   [15.85, 1, 1130, 120, 2.35],
   [18.2, 0.85, 699, 199, 2.13],
@@ -294,9 +294,7 @@ const mouse = [
   [27.22, 0.88, 424, 440],
   [28.65, 0.7, 623, 404],
 ]
-const clicks = [
-  -10.46, -9.56, -8.36, -7.03, -3.9, -1.87, 5.64, 8.2, 10.48, 13.04, 17.08, 18.13, 21.91, 28.32,
-]
+const clicks = require('./clicks.json').map((seconds) => Number((seconds - offset).toFixed(2)))
 const bg = '#0c0a09'
 function crop(x, y, w, h, a = x, b = y) {
   g.drawImage(photos.demo, 2 * x, 2 * y, 2 * w, 2 * h, a, b, w, h)
@@ -321,8 +319,15 @@ function send(x, y) {
   g.lineTo(x + 6, y - 1)
   g.stroke()
 }
+// Replace the fixture model in the captured composer at every camera scale.
+function modelPicker(x, baseline) {
+  const width = label('6.3 Astra', x, baseline, 14, false, white)
+  crop(447, 626, 70, 23, x + width + 4, baseline - 14)
+}
 function scene() {
   crop(0, 0, 1440, 952)
+  box(366, 625, 151, 25, 0, bg)
+  modelPicker(369, 642)
   if (t < -1.87) {
     intro()
     return
@@ -513,7 +518,7 @@ function intro() {
     box(336, 299, 720, 168, 11, line)
     box(337, 300, 718, 166, 10, bg)
     type('Implement the retry policy and run the delivery tests.', -6.38, 1.54, 357, 339)
-    label('Codex    Medium', 358, 450, 14, false, muted)
+    modelPicker(358, 450)
     control(802, 424, 143, 'Save to Backlog', false, t > -4.23)
     control(953, 424, 84, 'Start', true)
   } else {
