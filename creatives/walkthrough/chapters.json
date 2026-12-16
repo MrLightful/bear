@@ -1,0 +1,11 @@
+[
+  [0, "Overview", ""],
+  [3, "Explore skills", "Search for a skill, then open it to see what it does."],
+  [7, "Save to Backlog", "Save a draft now. Click Start when you’re ready to run it."],
+  [14, "Conversation status", ""],
+  [19, "Queue a follow-up", "Queue a request to run when the current turn ends."],
+  [24, "Ask a side question", "Type /btw and your question in the main composer."],
+  [30, "Review the changes", "Open Changes and select a file to see the diff."],
+  [35, "Run the tests", "Use the built-in terminal to check the result yourself."],
+  [39.8, "Suggested actions", "Click a suggestion to send it as your next message."]
+]
