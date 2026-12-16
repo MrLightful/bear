@@ -10,6 +10,19 @@
 
 * Document how contributors should title pull requests and squash commits so Release Please can generate release notes. ([#105](https://github.com/MrLightful/bear/pull/105))
 
+## [0.5.0](https://github.com/MrLightful/bear/compare/v0.4.0...v0.5.0) (2026-12-16)
+
+
+### Features
+
+* **background:** prioritize active tasks in the panel ([#123](https://github.com/MrLightful/bear/issues/123)) ([edc7956](https://github.com/MrLightful/bear/commit/edc7956ff710cd53e8173aa82a026f18efdf4655))
+
+
+### Bug Fixes
+
+* **conversation:** close workspace terminals on archive ([#124](https://github.com/MrLightful/bear/issues/124)) ([1e391cb](https://github.com/MrLightful/bear/commit/1e391cb91821ffb8d346f3dca78552535d354376))
+* **updates:** install macOS updates in place ([#121](https://github.com/MrLightful/bear/issues/121)) ([bcf148f](https://github.com/MrLightful/bear/commit/bcf148fe580c84942e3f1b11a31d30c44de58897))
+
 ## [0.4.0](https://github.com/MrLightful/bear/compare/v0.3.0...v0.4.0) (2026-12-15)
 
 
