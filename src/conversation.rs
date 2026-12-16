@@ -607,17 +607,6 @@ impl Desktop {
                 merged_tip: Some(_)
             }
         );
-        if matches!(&action, Action::ArchiveConversation { .. })
-            && self.has_running_workspace_terminal(&thread, cx)
-        {
-            if !automatic {
-                self.report_error(
-                    "Close the running workspace terminal before archiving.".into(),
-                    cx,
-                );
-            }
-            return;
-        }
         let archiving = matches!(&action, Action::ArchiveConversation { .. });
         let Ok(root) = self.runtime.thread_checkout(&thread) else {
             self.report_error("Could not locate the conversation checkout.".into(), cx);
@@ -670,6 +659,12 @@ impl Desktop {
                 None
             }
         });
+        #[cfg(target_os = "macos")]
+        let terminal_was_running = archiving
+            && self
+                .workspaces
+                .get(&thread)
+                .is_some_and(|workspace| workspace.terminal.has_running_terminal(cx));
         let target = thread.clone();
         let task = self.executor.spawn(async move {
             let metadata = if archiving {
@@ -692,42 +687,77 @@ impl Desktop {
                             )
                         });
                     }
-                    runtime.dispatch(Command {
+                    let command = Command {
                         id: CommandId(Uuid::new_v4().to_string()),
                         thread_id: target.clone(),
                         action,
-                    })?;
-                    let moves = if archiving
-                        && runtime
-                            .thread_checkout_is_archived(&target)
-                            .unwrap_or(false)
-                    {
-                        archive_names::reclaim(&state, Some(&root)).unwrap_or_else(|error| {
-                            eprintln!("Could not release archived name: {error:#}");
-                            Vec::new()
-                        })
-                    } else {
-                        Vec::new()
                     };
-                    let revision = if optimistic {
-                        runtime.conversation_list().ok().map(|list| list.revision)
-                    } else {
-                        None
-                    };
-                    if let Some(metadata) = &metadata
-                        && let Err(error) = metadata.save(&state, &target)
-                    {
-                        eprintln!("Could not save archive metadata: {error:#}");
-                    }
-                    Ok::<_, huggler::Error>((metadata, revision, moves))
+                    runtime.dispatch(command.clone())?;
+                    Ok::<_, huggler::Error>((command, metadata, runtime, state, root))
                 })
                 .await
                 .map_err(|error| huggler::Error::Worker(error.to_string()))?
         });
+        let executor = self.executor.clone();
         cx.spawn_in(window, async move |view, cx| {
-            let result = task
+            let committed = task
                 .await
                 .unwrap_or_else(|error| Err(huggler::Error::Worker(error.to_string())));
+            let result = match committed {
+                Err(error) => Err(error),
+                Ok((command, metadata, runtime, state, root)) => {
+                    #[cfg(target_os = "macos")]
+                    let retry_cleanup = archiving
+                        && view
+                            .update_in(cx, |view, _, cx| {
+                                let Some(workspace) = view.workspaces.get_mut(&thread) else {
+                                    return false;
+                                };
+                                let running = workspace.terminal.has_running_terminal(cx);
+                                workspace.terminal.release(cx);
+                                cx.notify();
+                                running || terminal_was_running
+                            })
+                            .unwrap_or(false);
+                    executor
+                        .spawn_blocking(move || {
+                            // A live terminal lease prevented checkout removal on the first
+                            // dispatch. Replaying the receipt retries cleanup after closure.
+                            #[cfg(target_os = "macos")]
+                            if retry_cleanup && let Err(error) = runtime.dispatch(command.clone()) {
+                                eprintln!("Could not retry archived checkout cleanup: {error}");
+                            }
+                            let target = command.thread_id;
+                            let moves = if archiving
+                                && runtime
+                                    .thread_checkout_is_archived(&target)
+                                    .unwrap_or(false)
+                            {
+                                archive_names::reclaim(&state, Some(&root)).unwrap_or_else(
+                                    |error| {
+                                        eprintln!("Could not release archived name: {error:#}");
+                                        Vec::new()
+                                    },
+                                )
+                            } else {
+                                Vec::new()
+                            };
+                            let revision = if optimistic {
+                                runtime.conversation_list().ok().map(|list| list.revision)
+                            } else {
+                                None
+                            };
+                            if let Some(metadata) = &metadata
+                                && let Err(error) = metadata.save(&state, &target)
+                            {
+                                eprintln!("Could not save archive metadata: {error:#}");
+                            }
+                            (metadata, revision, moves)
+                        })
+                        .await
+                        .map_err(|error| huggler::Error::Worker(error.to_string()))
+                }
+            };
             let _ = view.update_in(cx, |view, window, cx| {
                 view.archive.pending.remove(&thread);
                 if optimistic {

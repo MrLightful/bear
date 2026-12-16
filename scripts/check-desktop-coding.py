@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -708,6 +709,30 @@ def check_archive_worktree(binary):
             ).fetchone()
             assert not settled and Path(path).name.startswith("restored-")
             assert (Path(path) / "file.txt").read_text() == "original"
+
+        output = root / "terminal-after-blocked-archive.txt"
+        run_window(binary, state, [
+            *send_message("Review the staged result."),
+            {"see": "Ready/Archive smoke/Completed"},
+            {"click": "Terminal tab"}, {"see": "Terminal grid"},
+            {"click": "All files tab"}, {"click": "Workspace file/file.txt"},
+            {"click": "Document mode/Raw"}, {"click": "Raw editor"}, {"type": "Unsaved"},
+            {"hover": "thread/Archive smoke"}, {"click": "Archive/Archive smoke"},
+            {"click": "Terminal grid"},
+            {"type": f"cat file.txt > {shlex.quote(str(output))}"}, {"key": "enter"},
+            {"file_text": [str(output), "original"]},
+            {"click": "Close File tab/file.txt"}, {"click": "Discard document edits"},
+            {"see": "error/Save or discard editor changes before archiving."},
+        ], env)
+        run_window(binary, state, [
+            {"click": "Terminal tab"}, {"see": "Terminal grid"},
+            {"hover": "thread/Archive smoke"}, {"click": "Archive/Archive smoke"},
+            {"see": "section/Archived/1"}, {"absent": "thread/Archive smoke"},
+            {"see": "Reopen conversation"}, {"absent": "Terminal grid"},
+        ], env)
+        with sqlite3.connect(state / "huggler.sqlite3") as db:
+            assert db.execute("SELECT settled FROM thread").fetchone() == (1,)
+        assert not Path(path).exists()
 
 
 def check_background_process(binary, screenshot=None):
