@@ -1,10 +1,12 @@
 use super::*;
+use crate::app_updates::{self, CheckStatus, InstallStatus, UpdateChecker};
 use huggler::RunStatus;
 
 use std::time::Instant;
 
 impl Desktop {
     pub(super) fn navigation_brand(&self, cx: &Context<Self>) -> Div {
+        let checker = self.update_checker.read(cx);
         h_flex()
             .h_7()
             .justify_start()
@@ -21,27 +23,55 @@ impl Desktop {
                 .w(rems(5.25))
                 .min_w_0(),
             )
-            .when_some(
-                self.update_checker.read(cx).available.as_ref(),
-                |brand, update| {
-                    let url = update.release_url.clone();
-                    brand.child(
-                        control!(
-                            "Update Bear",
-                            Button::new("update-bear")
-                                .small()
-                                .compact()
-                                .primary()
-                                .label("Update")
-                                .tooltip(format!("Download Bear {}", update.version))
-                                .on_click(move |_, _, cx| crate::app_updates::open_release(
-                                    &url, cx
-                                ))
-                        )
-                        .flex_shrink_0(),
+            .when_some(checker.available.as_ref(), |brand, update| {
+                let (_name, label, tooltip) = match &checker.install_status {
+                    InstallStatus::Installing => (
+                        "Installing update",
+                        "Installing…",
+                        format!("Installing Bear {}", update.version),
+                    ),
+                    InstallStatus::Installed => (
+                        "Update installed",
+                        "Installed",
+                        format!("Quit and reopen Bear to use {}", update.version),
+                    ),
+                    InstallStatus::Failed(error) => ("Update Bear", "Retry update", error.clone()),
+                    InstallStatus::Idle if checker.can_install() => (
+                        "Update Bear",
+                        "Update",
+                        format!("Install Bear {}", update.version),
+                    ),
+                    InstallStatus::Idle => (
+                        "Download Bear",
+                        "Download",
+                        format!("Download Bear {}", update.version),
+                    ),
+                };
+                let manual_download = (!checker.can_install()).then(|| update.release_url.clone());
+                let update_checker = self.update_checker.clone();
+                brand.child(
+                    control!(
+                        _name,
+                        Button::new("update-bear")
+                            .small()
+                            .compact()
+                            .primary()
+                            .label(label)
+                            .tooltip(tooltip)
+                            .disabled(
+                                checker.install_locked() || checker.status == CheckStatus::Checking
+                            )
+                            .on_click(move |_, _, cx| {
+                                if let Some(url) = &manual_download {
+                                    app_updates::open_release(url, cx);
+                                } else {
+                                    update_checker.update(cx, UpdateChecker::install);
+                                }
+                            })
                     )
-                },
-            )
+                    .flex_shrink_0(),
+                )
+            })
     }
 }
 

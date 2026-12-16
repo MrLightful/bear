@@ -28,7 +28,7 @@ Largely inspired by [Conductor](https://www.conductor.build/). Also by [T3 Code]
 
 Download Bear from [GitHub Releases](https://github.com/MrLightful/bear/releases).
 
-Bear checks for a newer stable release at startup. When one is available, **Update** beside the Bear logo opens the download page. You can also check from **Settings → General → Check for Updates**. Quit Bear before installing the new version.
+Bear checks for a newer stable release at startup. On macOS, **Update** beside the Bear logo installs it in place when Bear is running from an app bundle in a writable folder. Quit and reopen Bear after the update finishes. You can also check and install from **Settings → General → Check for Updates**. For manual installs, open **View Release** from General and quit Bear before replacing it.
 
 - **macOS:** When a release includes a DMG, open the one for Apple Silicon (arm64) or Intel (x86_64) and drag Bear to Applications. The ZIP contains the same app.
 - **Windows:** When a release includes a setup executable, use the one for x64 or ARM64. The ZIP is the portable alternative.

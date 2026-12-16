@@ -2,7 +2,10 @@ use anyhow::{Context as _, Result, ensure};
 use gpui::Context;
 use semver::Version;
 use serde::Deserialize;
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
+
+#[cfg(target_os = "macos")]
+mod macos;
 
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const RELEASES_URL: &str = "https://github.com/MrLightful/bear/releases";
@@ -15,11 +18,30 @@ struct Release {
     tag_name: String,
     draft: bool,
     prerelease: bool,
+    #[serde(default)]
+    assets: Vec<Asset>,
+}
+
+#[derive(Clone, Deserialize)]
+struct Asset {
+    name: String,
+    size: u64,
+    digest: Option<String>,
 }
 
 pub(crate) struct Update {
     pub version: Version,
     pub release_url: String,
+    asset: Option<Asset>,
+}
+
+#[derive(Default)]
+pub(crate) enum InstallStatus {
+    #[default]
+    Idle,
+    Installing,
+    Installed,
+    Failed(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -34,6 +56,8 @@ pub(crate) struct UpdateChecker {
     executor: tokio::runtime::Handle,
     pub(crate) status: CheckStatus,
     pub(crate) available: Option<Update>,
+    pub(crate) install_status: InstallStatus,
+    bundle: Option<PathBuf>,
 }
 
 impl UpdateChecker {
@@ -42,11 +66,13 @@ impl UpdateChecker {
             executor,
             status: CheckStatus::Idle,
             available: None,
+            install_status: InstallStatus::Idle,
+            bundle: installed_bundle(),
         }
     }
 
     pub(crate) fn check(&mut self, cx: &mut Context<Self>) {
-        if self.status == CheckStatus::Checking {
+        if self.status == CheckStatus::Checking || self.install_locked() {
             return;
         }
         self.status = CheckStatus::Checking;
@@ -69,6 +95,11 @@ impl UpdateChecker {
     fn finish_check(&mut self, result: Result<Option<Update>>) {
         self.status = match result {
             Ok(available) => {
+                if self.available.as_ref().map(|update| &update.version)
+                    != available.as_ref().map(|update| &update.version)
+                {
+                    self.install_status = InstallStatus::Idle;
+                }
                 self.available = available;
                 CheckStatus::Checked
             }
@@ -77,6 +108,76 @@ impl UpdateChecker {
                 CheckStatus::Failed
             }
         };
+    }
+
+    pub(crate) fn can_install(&self) -> bool {
+        self.bundle.is_some()
+            && self
+                .available
+                .as_ref()
+                .is_some_and(|update| update.asset.is_some())
+    }
+
+    pub(crate) fn install_locked(&self) -> bool {
+        matches!(
+            self.install_status,
+            InstallStatus::Installing | InstallStatus::Installed
+        )
+    }
+
+    pub(crate) fn install(&mut self, cx: &mut Context<Self>) {
+        if self.status == CheckStatus::Checking || self.install_locked() {
+            return;
+        }
+        let (Some(bundle), Some(update)) = (self.bundle.clone(), &self.available) else {
+            return;
+        };
+        let Some(asset) = update.asset.clone() else {
+            return;
+        };
+        let version = update.version.clone();
+        self.install_status = InstallStatus::Installing;
+        cx.notify();
+
+        let request = self.executor.spawn(install_update(bundle, version, asset));
+        cx.spawn(async move |checker, cx| {
+            let result = request
+                .await
+                .context("Run Bear update installer")
+                .and_then(|result| result);
+            let _ = checker.update(cx, |checker, cx| {
+                checker.install_status = match result {
+                    Ok(()) => InstallStatus::Installed,
+                    Err(error) => {
+                        eprintln!("Could not install Bear update: {error:#}");
+                        InstallStatus::Failed(error.to_string())
+                    }
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+fn installed_bundle() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::installed_bundle()
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
+async fn install_update(bundle: PathBuf, version: Version, asset: Asset) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::install(bundle, version, asset).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (bundle, version, asset);
+        anyhow::bail!("In-app installation requires a macOS Bear app bundle");
     }
 }
 
@@ -131,10 +232,31 @@ fn newer_release(current: &str, release: Release) -> Result<Option<Update>> {
     ensure!(version.pre.is_empty(), "Expected a stable Bear version");
 
     let current = Version::parse(current)?;
+    let asset = macos_asset_name(&version, std::env::consts::ARCH).and_then(|name| {
+        release.assets.into_iter().find(|asset| {
+            asset.name == name
+                && asset.size > 0
+                && asset.digest.as_deref().is_some_and(|digest| {
+                    digest.strip_prefix("sha256:").is_some_and(|sha256| {
+                        sha256.len() == 64 && sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    })
+                })
+        })
+    });
     Ok(version.cmp_precedence(&current).is_gt().then(|| Update {
         version,
         release_url: format!("{RELEASES_URL}/tag/{tag}"),
+        asset,
     }))
+}
+
+fn macos_asset_name(version: &Version, arch: &str) -> Option<String> {
+    let arch = match arch {
+        "aarch64" => "arm64",
+        "x86_64" => "x86_64",
+        _ => return None,
+    };
+    Some(format!("bear-{version}-macos-{arch}.zip"))
 }
 
 #[cfg(test)]
@@ -146,6 +268,7 @@ mod tests {
             tag_name: tag.into(),
             draft: false,
             prerelease: false,
+            assets: Vec::new(),
         }
     }
 

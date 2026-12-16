@@ -1,5 +1,5 @@
 use super::*;
-use crate::app_updates::{self, CheckStatus};
+use crate::app_updates::{self, CheckStatus, InstallStatus};
 use gpui_component::switch::Switch;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,14 +85,29 @@ fn toggle(id: &'static str, title: &'static str, enabled: bool) -> Button {
 impl Settings {
     fn app_updates(&self, cx: &Context<Self>) -> Div {
         let checker = self.update_checker.read(cx);
-        let status = match (checker.status, checker.available.as_ref()) {
-            (CheckStatus::Idle, _) => "Check GitHub for the latest release.".into(),
-            (CheckStatus::Checking, _) => "Checking for updates…".into(),
-            (CheckStatus::Checked, Some(update)) => {
+        let status = match (
+            &checker.install_status,
+            checker.status,
+            checker.available.as_ref(),
+        ) {
+            (InstallStatus::Installing, _, Some(update)) => {
+                format!("Installing Bear {}…", update.version)
+            }
+            (InstallStatus::Installed, _, Some(update)) => format!(
+                "Bear {} is installed. Quit and reopen Bear to use it.",
+                update.version
+            ),
+            (_, CheckStatus::Idle, _) => "Check GitHub for the latest release.".into(),
+            (_, CheckStatus::Checking, _) => "Checking for updates…".into(),
+            (InstallStatus::Failed(error), _, _) => error.clone(),
+            (_, CheckStatus::Checked, Some(update)) if checker.can_install() => {
+                format!("Bear {} is ready to install.", update.version)
+            }
+            (_, CheckStatus::Checked, Some(update)) => {
                 format!("Bear {} is available to download.", update.version)
             }
-            (CheckStatus::Checked, None) => "Bear is up to date.".into(),
-            (CheckStatus::Failed, _) => "Could not check GitHub for updates.".into(),
+            (_, CheckStatus::Checked, None) => "Bear is up to date.".into(),
+            (_, CheckStatus::Failed, _) => "Could not check GitHub for updates.".into(),
         };
         let release = match checker.available.as_ref() {
             Some(update) => Some(("View Release", update.release_url.clone())),
@@ -106,21 +121,37 @@ impl Settings {
             Button::new("check-for-app-updates")
                 .label("Check for Updates")
                 .small()
-                .disabled(checker.status == CheckStatus::Checking)
+                .disabled(checker.status == CheckStatus::Checking || checker.install_locked())
                 .on_click(cx.listener(|view, _, _, cx| {
                     view.update_checker.update(cx, UpdateChecker::check);
                 }))
         ));
-        let actions = actions.when_some(release, |actions, (label, url)| {
-            actions.child(control!(
-                label,
-                Button::new("view-app-release")
-                    .label(label)
-                    .primary()
-                    .small()
-                    .on_click(move |_, _, cx| app_updates::open_release(&url, cx))
-            ))
-        });
+        let actions = actions
+            .when(
+                checker.can_install() && !checker.install_locked(),
+                |actions| {
+                    actions.child(control!(
+                        "Install Update",
+                        Button::new("install-app-update")
+                            .label("Install Update")
+                            .primary()
+                            .small()
+                            .disabled(checker.status == CheckStatus::Checking)
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.update_checker.update(cx, UpdateChecker::install);
+                            }))
+                    ))
+                },
+            )
+            .when_some(release, |actions, (label, url)| {
+                actions.child(control!(
+                    label,
+                    Button::new("view-app-release")
+                        .label(label)
+                        .small()
+                        .on_click(move |_, _, cx| app_updates::open_release(&url, cx))
+                ))
+            });
         control!(
             status.clone(),
             setting(

@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
 """Drive native settings and verify their effects on new and existing conversations."""
 import argparse
+from functools import partial
+import hashlib
+from http.server import SimpleHTTPRequestHandler
 import json
 from pathlib import Path
+import plistlib
+import shutil
 import sqlite3
 import stat
 import subprocess
 import tempfile
+import tomllib
 
-from desktop_check import ROOT, isolated_env, launch_thread, run_window
+from desktop_check import ROOT, isolated_env, launch_thread, local_http_server, run_window
 
 
 def check_background_notifications(executable):
@@ -26,16 +32,13 @@ def check_background_notifications(executable):
 
 
 def check_app_updates(executable, state, env):
-    def release(tag):
+    def release(tag, assets=()):
         return dict(env, HUGGLER_UI_APP_RELEASE=json.dumps({
-            "tag_name": tag, "draft": False, "prerelease": False,
+            "tag_name": tag, "draft": False, "prerelease": False, "assets": assets,
         }))
 
     run_window(executable, state, [
-        {"resize": [640, 440]}, {"drag_x": ["Resize conversations", -100]},
-        {"right_of": ["Update Bear", "Bear logo"]},
-        {"same_line": ["Update Bear", "Bear logo"]},
-        {"click": "Update Bear"},
+        {"click": "Download Bear"},
         {"opened_url": "https://github.com/MrLightful/bear/releases/tag/v999.0.0"},
         {"resize": [1120, 740]},
         {"click": "Settings"}, {"click": "General"}, {"click": "Check for Updates"},
@@ -51,6 +54,57 @@ def check_app_updates(executable, state, env):
         {"click": "Back to Settings"}, {"click": "Back to workspace"},
         {"see": "Bear logo"}, {"absent": "Update Bear"},
     ], release("v0.0.0"))
+
+    def bundle(path, version):
+        binary = path / "Contents/MacOS/bear"
+        binary.parent.mkdir(parents=True)
+        shutil.copy2(executable, binary)
+        info = {
+            "CFBundleIdentifier": "dev.huggler.stage2",
+            "CFBundleExecutable": "bear",
+            "CFBundlePackageType": "APPL",
+            "CFBundleShortVersionString": version,
+        }
+        binary.parent.parent.joinpath("Info.plist").write_bytes(plistlib.dumps(info))
+        subprocess.run(["codesign", "--force", "--sign", "-", path], check=True)
+        return binary
+
+    version = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
+    installed = state / "Installed Applications" / "My Bear.app"
+    binary = bundle(installed, version)
+    replacement = state / "package" / "Bear.app"
+    bundle(replacement, "999.0.0")
+    arch = subprocess.check_output(["lipo", "-archs", binary], text=True).strip()
+    archive = state / f"bear-999.0.0-macos-{arch}.zip"
+    subprocess.run(["ditto", "-c", "-k", "--norsrc", "--keepParent", replacement, archive], check=True)
+    with archive.open("rb") as file:
+        digest = hashlib.file_digest(file, "sha256").hexdigest()
+    asset = dict(name=archive.name, size=archive.stat().st_size, digest=f"sha256:{digest}")
+
+    def installed_version():
+        return plistlib.loads((installed / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
+
+    with local_http_server(partial(SimpleHTTPRequestHandler, directory=state)) as server:
+        download = {"HUGGLER_UI_APP_UPDATE_DOWNLOAD": f"{server}/{archive.name}"}
+        invalid = dict(asset, digest="sha256:" + "0" * 64)
+        run_window(binary, state, [
+            {"resize": [1120, 740]}, {"click": "Settings"}, {"click": "General"},
+            {"see": "Bear 999.0.0 is ready to install."}, {"click": "Install Update"},
+            {"see": "The Bear update download failed its checksum check."},
+            {"see": "Install Update"},
+        ], dict(release("v999.0.0", [invalid]), **download))
+        assert installed_version() == version
+        run_window(binary, state, [
+            {"resize": [640, 440]}, {"drag_x": ["Resize conversations", -100]},
+            {"right_of": ["Update Bear", "Bear logo"]}, {"same_line": ["Update Bear", "Bear logo"]},
+            {"click": "Update Bear"}, {"see": "Update installed"},
+            {"resize": [1120, 740]}, {"click": "Settings"}, {"click": "General"},
+            {"see": "Bear 999.0.0 is installed. Quit and reopen Bear to use it."},
+            {"absent": "Install Update"},
+        ], dict(release("v999.0.0", [asset]), **download))
+    assert installed_version() == "999.0.0"
+    subprocess.run(["codesign", "--verify", "--strict", installed], check=True)
+    run_window(binary, state, [{"see": "Bear logo"}], release("v0.0.0"))
 
 
 def check_general(executable, state, env):
