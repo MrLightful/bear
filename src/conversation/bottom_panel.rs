@@ -1,7 +1,7 @@
 use super::{sidebar::PanelTransition, *};
 use crate::background;
 use crate::ui::{keyboard_scroll_area, section_title};
-use huggler::{Change, NativeChild, NativeThreadId, RunStatus};
+use huggler::{Change, NativeChild, NativeChildStatus, NativeThreadId, RunStatus};
 
 const HEADER_HEIGHT: f32 = 36.;
 const COLLAPSED_HEIGHT: f32 = HEADER_HEIGHT + 2.;
@@ -43,12 +43,12 @@ pub(super) struct BottomPanel {
     focus: FocusHandle,
     header_focus: FocusHandle,
     jobs: Vec<background::Job>,
+    jobs_loaded: bool,
     stop_error: Option<(Uuid, String)>,
     agents: Vec<NativeChild>,
-    agents_error: bool,
+    agent_updates: AgentUpdates,
     selected_process: Option<ProcessId>,
     process_list_scroll: ScrollHandle,
-    process_detail_scroll: ScrollHandle,
 }
 
 impl BottomPanel {
@@ -61,12 +61,12 @@ impl BottomPanel {
             focus: cx.focus_handle(),
             header_focus: cx.focus_handle(),
             jobs: Vec::new(),
+            jobs_loaded: false,
             stop_error: None,
             agents: Vec::new(),
-            agents_error: false,
+            agent_updates: AgentUpdates::Loading,
             selected_process: None,
             process_list_scroll: ScrollHandle::new(),
-            process_detail_scroll: ScrollHandle::new(),
         }
     }
 
@@ -80,13 +80,6 @@ impl BottomPanel {
 
     pub(super) fn is_showing(&self, tab: PanelTab) -> bool {
         self.active == Some(tab)
-    }
-
-    fn select_latest_agent_if_unset(&mut self) {
-        if self.selected_process.is_none() {
-            self.selected_process = self.agents.last().map(ProcessId::for_agent);
-            self.process_detail_scroll.set_offset(point(px(0.), px(0.)));
-        }
     }
 
     fn content_has_focus(&self, window: &Window, cx: &App) -> bool {
@@ -109,6 +102,13 @@ impl BottomPanel {
     fn max_height(window: &Window) -> f32 {
         (f32::from(window.viewport_size().height) - 260.).max(MIN_HEIGHT)
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AgentUpdates {
+    Loading,
+    Current,
+    Unavailable,
 }
 
 #[derive(Clone)]
@@ -144,13 +144,77 @@ impl ProcessId {
             Self::SideChat(thread) => format!("side-chat/{}", thread.0).into(),
         }
     }
+
+    fn presentation(&self) -> (&'static str, IconName) {
+        match self {
+            Self::Job(_) => ("Command", IconName::SquareTerminal),
+            Self::SubAgent(..) => ("Sub-agent", IconName::Bot),
+            Self::Conversation => ("Conversation", IconName::Bot),
+            Self::SideChat(_) => ("Side chat", IconName::PanelRight),
+        }
+    }
 }
 
 struct BackgroundProcess<'a> {
     id: ProcessId,
     name: &'a str,
     status: &'static str,
+    state: ProcessState,
     message: Option<&'a str>,
+    job: Option<&'a background::Job>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ProcessState {
+    NeedsInput,
+    Active,
+    Failed,
+    Finished,
+    Unknown,
+}
+
+impl ProcessState {
+    fn section(self) -> &'static str {
+        match self {
+            Self::NeedsInput | Self::Active => "Active",
+            Self::Failed | Self::Finished => "Finished",
+            Self::Unknown => "Unknown",
+        }
+    }
+
+    fn color(self, cx: &App) -> Hsla {
+        let palette = match self {
+            Self::NeedsInput => (0x9a470c, 0xf6aa61),
+            Self::Active => (0x285eaa, 0x7fb3ff),
+            Self::Failed => return cx.theme().danger.blend(cx.theme().foreground.opacity(0.38)),
+            _ => {
+                return cx
+                    .theme()
+                    .muted_foreground
+                    .blend(cx.theme().foreground.opacity(0.24));
+            }
+        };
+        rgb(if cx.theme().is_dark() {
+            palette.1
+        } else {
+            palette.0
+        })
+        .into()
+    }
+}
+
+impl BackgroundProcess<'_> {
+    fn row_name(&self) -> &str {
+        if matches!(&self.id, ProcessId::SubAgent(..))
+            && let Some(name) = self
+                .name
+                .strip_prefix("/root/")
+                .filter(|name| !name.is_empty())
+        {
+            return name;
+        }
+        self.name
+    }
 }
 
 impl Desktop {
@@ -164,7 +228,7 @@ impl Desktop {
         if !panel.is_showing(PanelTab::Background) {
             return;
         }
-        panel.agents_error = false;
+        panel.agent_updates = AgentUpdates::Loading;
         let runtime = self.runtime.clone();
         let session = self.jobs.path().to_owned();
         let root = self.workspaces[&id].root.clone();
@@ -179,8 +243,9 @@ impl Desktop {
                     .await;
                 let updated = view.update(cx, |view, cx| {
                     let panel = &mut view.workspaces.get_mut(&target)?.bottom_panel;
-                    if panel.jobs != snapshot {
+                    if !panel.jobs_loaded || panel.jobs != snapshot {
                         panel.jobs = snapshot;
+                        panel.jobs_loaded = true;
                         cx.notify();
                     }
                     Some(())
@@ -206,7 +271,7 @@ impl Desktop {
                 view.update(cx, |view, cx| {
                     let panel = &mut view.workspaces.get_mut(&id)?.bottom_panel;
                     panel.agents = snapshot.native_children;
-                    panel.select_latest_agent_if_unset();
+                    panel.agent_updates = AgentUpdates::Current;
                     cx.notify();
                     Some(())
                 })
@@ -225,7 +290,6 @@ impl Desktop {
                             *agent = child;
                         } else {
                             panel.agents.push(child);
-                            panel.select_latest_agent_if_unset();
                         }
                         cx.notify();
                         Some(())
@@ -239,7 +303,7 @@ impl Desktop {
             if outcome.is_err() {
                 let _ = view.update(cx, |view, cx| {
                     if let Some(workspace) = view.workspaces.get_mut(&id) {
-                        workspace.bottom_panel.agents_error = true;
+                        workspace.bottom_panel.agent_updates = AgentUpdates::Unavailable;
                         cx.notify();
                     }
                 });
@@ -261,7 +325,19 @@ impl Desktop {
                 id: ProcessId::for_agent(agent),
                 name: &agent.path,
                 status: agent_activity::native_child_status(agent.status),
+                state: match agent.status {
+                    NativeChildStatus::RequiresAction => ProcessState::NeedsInput,
+                    NativeChildStatus::Starting | NativeChildStatus::Running => {
+                        ProcessState::Active
+                    }
+                    NativeChildStatus::Failed | NativeChildStatus::Disconnected => {
+                        ProcessState::Failed
+                    }
+                    NativeChildStatus::Unknown => ProcessState::Unknown,
+                    _ => ProcessState::Finished,
+                },
                 message: agent.result.as_deref(),
+                job: None,
             })
             .collect();
         processes.extend(panel.jobs.iter().map(|job| BackgroundProcess {
@@ -272,7 +348,26 @@ impl Desktop {
                 Some("Stopped") => "Stopped",
                 Some(_) => "Exited",
             },
+            state: if job.outcome.is_none() {
+                ProcessState::Active
+            } else {
+                ProcessState::Finished
+            },
             message: None,
+            job: Some(job),
+        }));
+        processes.extend(self.threads.iter().filter_map(|side| {
+            if side_chat::side_chat_parent(&side.id) != Some(thread.id.0.as_str()) {
+                return None;
+            }
+            Some(BackgroundProcess {
+                id: ProcessId::SideChat(side.id.clone()),
+                name: &side.name,
+                status: run_label(side.status?)?,
+                state: ProcessState::Active,
+                message: None,
+                job: None,
+            })
         }));
         if let Some(status) = thread
             .foreground_run
@@ -283,20 +378,12 @@ impl Desktop {
                 id: ProcessId::Conversation,
                 name: "Conversation agent",
                 status,
+                state: ProcessState::Active,
                 message: Some(follow_ups::visible_stream(&thread.streaming_text)),
+                job: None,
             });
         }
-        processes.extend(self.threads.iter().filter_map(|side| {
-            if side_chat::side_chat_parent(&side.id) != Some(thread.id.0.as_str()) {
-                return None;
-            }
-            Some(BackgroundProcess {
-                id: ProcessId::SideChat(side.id.clone()),
-                name: &side.name,
-                status: run_label(side.status?)?,
-                message: None,
-            })
-        }));
+        processes.sort_by_key(|process| process.state);
         processes
     }
 
@@ -304,7 +391,6 @@ impl Desktop {
         &self,
         thread: &ConversationDetail,
         panel: &BottomPanel,
-        width: Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -313,7 +399,66 @@ impl Desktop {
             .iter()
             .find(|process| panel.selected_process.as_ref() == Some(&process.id))
             .or_else(|| processes.first());
-        let list_width = (width * 0.36).clamp(px(112.), px(208.)).min(width * 0.45);
+        let unavailable = panel.agent_updates == AgentUpdates::Unavailable;
+        let loading = !panel.jobs_loaded || panel.agent_updates == AgentUpdates::Loading;
+        let body = v_flex()
+            .size_full()
+            .overflow_hidden()
+            .when(unavailable, |body| {
+                body.child(
+                    h_flex()
+                        .px_3()
+                        .py_1()
+                        .gap_2()
+                        .flex_shrink_0()
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .child(Icon::new(IconName::TriangleAlert).small().flex_shrink_0())
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(hint("Sub-agent updates unavailable", cx)),
+                        )
+                        .child(
+                            Button::new("retry-background-agents")
+                                .small()
+                                .compact()
+                                .label("Retry")
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.watch_background_agents(cx);
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            });
+        let Some(selected) = selected else {
+            return body.when(!unavailable, |body| {
+                body.child(
+                    v_flex()
+                        .flex_1()
+                        .justify_center()
+                        .items_center()
+                        .p_3()
+                        .gap_1()
+                        .text_center()
+                        .when(loading, |empty| {
+                            empty.child(hint("Loading background activity…", cx))
+                        })
+                        .when(!loading, |empty| {
+                            empty
+                                .child(control!(
+                                    "No background activity yet",
+                                    section_title("No background activity yet")
+                                ))
+                                .child(hint(
+                                    "Commands, sub-agents, and live conversations appear here.",
+                                    cx,
+                                ))
+                        }),
+                )
+            });
+        };
         let list = keyboard_scroll_area(
             "background-processes",
             &panel.process_list_scroll,
@@ -324,75 +469,64 @@ impl Desktop {
         .w_full()
         .overflow_y_scroll()
         .child(
-            v_flex().min_w_0().p_1().gap_1().children(
+            v_flex().min_w_0().p_1().gap_2().children(
                 processes
-                    .iter()
-                    .map(|process| self.background_process_row(&thread.id, process, selected, cx)),
+                    .chunk_by(|a, b| a.state.section() == b.state.section())
+                    .map(|group| {
+                        let label = group[0].state.section();
+                        v_flex()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(control!(
+                                format!("Background group/{label}"),
+                                div()
+                                    .px_2()
+                                    .py_1()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!("{label}  ·  {}", group.len()))
+                            ))
+                            .children(group.iter().map(|process| {
+                                self.background_process_row(&thread.id, process, &selected.id, cx)
+                            }))
+                    }),
             ),
         );
-        let detail = v_flex()
-            .min_w_0()
-            .px_3()
-            .py_2()
-            .gap_2()
-            .when(panel.agents_error, |body| {
-                body.child(hint(
-                    "Couldn’t load sub-agent updates. Select Background to retry.",
-                    cx,
-                ))
-            })
-            .when_some(selected, |body, process| {
-                body.child(self.background_process_detail(&thread.id, process, window, cx))
-            })
-            .when(selected.is_none() && !panel.agents_error, |body| {
-                body.child(control!(
-                    "No active processes",
-                    hint("No active processes", cx)
-                ))
-            });
-        h_flex()
-            .size_full()
-            .overflow_hidden()
-            .when(!processes.is_empty(), |body| {
-                body.child(
+        body.child(
+            h_flex()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .child(
                     control!("Background process list", list)
                         .h_full()
-                        .w(list_width)
+                        .w(px(224.))
+                        .max_w(relative(0.43))
                         .flex_shrink_0()
+                        .bg(cx.theme().sidebar)
                         .border_r_1()
                         .border_color(cx.theme().border),
                 )
-            })
-            .child(
-                control!(
+                .child(control!(
                     "Background process details",
-                    keyboard_scroll_area(
-                        "background-detail",
-                        &panel.process_detail_scroll,
-                        window,
-                        cx
-                    )
-                    .h_full()
-                    .overflow_y_scroll()
-                    .child(detail)
-                )
-                .h_full()
-                .flex_1()
-                .min_w_0(),
-            )
+                    self.background_process_detail(&thread.id, selected, window, cx)
+                )),
+        )
     }
 
     fn background_process_row(
         &self,
         thread: &ThreadId,
         process: &BackgroundProcess<'_>,
-        selected: Option<&BackgroundProcess<'_>>,
+        selected: &ProcessId,
         cx: &Context<Self>,
     ) -> Div {
-        let active = selected.is_some_and(|selected| selected.id == process.id);
+        let active = selected == &process.id;
         let id = process.id.clone();
         let thread = thread.clone();
         let title = format!("{} · {}", process.name, process.status);
+        let (kind, icon) = id.presentation();
         control!(
             format!("Background process/{title}"),
             Button::new(id.element_id())
@@ -400,29 +534,50 @@ impl Desktop {
                 .small()
                 .w_full()
                 .min_w_0()
-                .h(px(42.))
+                .h(px(40.))
                 .px_2()
                 .justify_start()
                 .overflow_hidden()
                 .selected(active)
-                .when(active, |button| button.bg(cx.theme().sidebar_accent))
-                .tooltip(title)
+                .tooltip(format!("{kind} · {title}"))
                 .child(
-                    v_flex()
-                        .items_start()
+                    h_flex()
+                        .gap_2()
+                        .w_full()
                         .min_w_0()
-                        .overflow_hidden()
-                        .child(div().max_w_full().truncate().child(process.name.to_owned()))
-                        .child(hint(process.status, cx).text_xs())
+                        .child(
+                            Icon::new(icon)
+                                .small()
+                                .flex_shrink_0()
+                                .text_color(cx.theme().muted_foreground),
+                        )
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .items_start()
+                                .child(
+                                    div()
+                                        .max_w_full()
+                                        .truncate()
+                                        .when(active, |name| name.font_weight(FontWeight::SEMIBOLD))
+                                        .child(process.row_name().to_owned()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .max_w_full()
+                                        .truncate()
+                                        .text_color(process.state.color(cx))
+                                        .child(process.status),
+                                ),
+                        ),
                 )
                 .on_click(cx.listener(move |view, _, _, cx| {
                     if let Some(workspace) = view.workspaces.get_mut(&thread) {
                         let panel = &mut workspace.bottom_panel;
                         if panel.selected_process.as_ref() != Some(&id) {
                             panel.selected_process = Some(id.clone());
-                            panel
-                                .process_detail_scroll
-                                .set_offset(point(px(0.), px(0.)));
                             cx.notify();
                         }
                     }
@@ -437,74 +592,166 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let body = v_flex().min_w_0().gap_2().child(control!(
-            format!("Background detail/{}", process.name),
-            section_title(process.name.to_owned()),
-        ));
-        if let ProcessId::Job(id) = process.id {
-            let panel = &self.workspaces[thread].bottom_panel;
-            let job = panel.jobs.iter().find(|job| job.id == id).unwrap();
-            let thread = thread.clone();
-            let status = job.outcome.as_deref().unwrap_or("Running");
-            return body
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child(hint(format!("PID {} · {status}", job.pid), cx))
-                        .when(job.outcome.is_none(), |row| {
-                            row.child(control!(
-                                "Stop background process",
-                                Button::new("stop-background-job")
-                                    .small()
-                                    .label("Stop")
-                                    .on_click(cx.listener(move |view, _, _, cx| {
-                                        let result = background::stop(view.jobs.path(), id);
-                                        if let Some(workspace) = view.workspaces.get_mut(&thread) {
-                                            workspace.bottom_panel.stop_error =
-                                                result.err().map(|e| (id, e.to_string()));
-                                            cx.notify();
-                                        }
-                                    })),
-                            ))
-                        }),
+        let thread_id = thread.clone();
+        let (kind, _) = process.id.presentation();
+        let context = match process.job {
+            Some(job) => format!("{kind} · PID {}", job.pid),
+            None => kind.to_owned(),
+        };
+        let mut header = h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .px_3()
+            .py_2()
+            .gap_2()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(control!(
+                        format!("Background detail/{}", process.name),
+                        section_title(process.name.to_owned())
+                            .id("background-detail-title")
+                            .truncate()
+                            .tooltip({
+                                let title = process.name.to_owned();
+                                move |window, cx| {
+                                    gpui_component::tooltip::Tooltip::new(title.clone())
+                                        .build(window, cx)
+                                }
+                            }),
+                    ))
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .text_xs()
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_color(process.state.color(cx))
+                                    .child(process.status),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!("· {context}")),
+                            ),
+                    ),
+            );
+        let mut content = v_flex().min_w_0().px_3().py_2().gap_2();
+        if let Some(job) = process.job {
+            let id = job.id;
+            if job.outcome.is_none() {
+                header = header.child(control!(
+                    "Stop background process",
+                    Button::new("stop-background-job")
+                        .small()
+                        .compact()
+                        .label("Stop")
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            let result = background::stop(view.jobs.path(), id);
+                            if let Some(workspace) = view.workspaces.get_mut(&thread_id) {
+                                workspace.bottom_panel.stop_error =
+                                    result.err().map(|error| (id, error.to_string()));
+                                cx.notify();
+                            }
+                        })),
+                ));
+            }
+            let stop_error = &self.workspaces[thread].bottom_panel.stop_error;
+            content = content
+                .when_some(
+                    stop_error
+                        .as_ref()
+                        .filter(|(job_id, _)| *job_id == id && job.outcome.is_none()),
+                    |body, (_, error)| {
+                        body.child(
+                            hint(format!("Couldn’t stop command. {error}"), cx)
+                                .text_color(cx.theme().danger),
+                        )
+                    },
                 )
                 .when_some(
-                    panel.stop_error.as_ref().filter(|(job, _)| *job == id),
-                    |body, (_, error)| body.child(hint(error.clone(), cx)),
+                    job.outcome
+                        .as_deref()
+                        .filter(|outcome| *outcome != process.status),
+                    |body, outcome| body.child(hint(outcome.to_owned(), cx).text_xs()),
                 )
-                .child(
-                    div()
-                        .text_xs()
-                        .font_family(cx.theme().mono_font_family.clone())
-                        .child(job.output.clone()),
-                );
-        }
-        if let ProcessId::SideChat(side) = &process.id {
-            let thread = thread.clone();
+                .when(job.output.is_empty(), |body| {
+                    body.child(hint(
+                        if job.outcome.is_none() {
+                            "Waiting for output…"
+                        } else {
+                            "No output captured."
+                        },
+                        cx,
+                    ))
+                })
+                .when(!job.output.is_empty(), |body| {
+                    body.child(control!(
+                        "Background command output",
+                        div()
+                            .text_xs()
+                            .line_height(px(18.))
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .child(job.output.clone()),
+                    ))
+                });
+        } else if let ProcessId::SideChat(side) = &process.id {
             let side = side.clone();
-            return body.child(
-                Button::new("open-background-side-chat")
-                    .ghost()
-                    .small()
-                    .label("Open Side Chat")
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.select_side_chat(&thread, &side, window, cx);
-                    })),
+            return v_flex().flex_1().min_w_0().h_full().child(
+                header.child(
+                    Button::new("open-background-side-chat")
+                        .small()
+                        .compact()
+                        .label("Open side chat")
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.select_side_chat(&thread_id, &side, window, cx);
+                        })),
+                ),
             );
+        } else if let Some(text) = process.message.filter(|text| !text.trim().is_empty()) {
+            let message = markdown_view::Markdown::message(text).render(
+                process.id.element_id().to_string(),
+                text,
+                None,
+                window,
+                cx,
+            );
+            content = content.child(control!(format!("Background message/{text}"), message));
+        } else {
+            content = content.child(hint(
+                if matches!(
+                    process.state,
+                    ProcessState::NeedsInput | ProcessState::Active
+                ) {
+                    "Waiting for a reply…"
+                } else {
+                    "No result reported."
+                },
+                cx,
+            ));
         }
-        match process.message.filter(|text| !text.trim().is_empty()) {
-            Some(text) => {
-                let message = markdown_view::Markdown::message(text).render(
-                    process.id.element_id().to_string(),
-                    text,
-                    None,
-                    window,
-                    cx,
-                );
-                body.child(control!(format!("Background message/{text}"), message))
-            }
-            None => body.child(hint("No reply yet", cx)),
-        }
+
+        let scroll_id: SharedString =
+            format!("background-output/{}/{}", thread.0, process.id.element_id()).into();
+        let scroll = window
+            .use_keyed_state(scroll_id.clone(), cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
+        v_flex().flex_1().min_w_0().h_full().child(header).child(
+            keyboard_scroll_area(scroll_id, &scroll, window, cx)
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_y_scroll()
+                .child(content),
+        )
     }
 
     pub(crate) fn toggle_bottom_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -576,7 +823,8 @@ impl Desktop {
             PanelTab::Traces => self.refresh_trace_list(),
             PanelTab::Background
                 if self.background_updates.is_none()
-                    || self.workspaces[&thread].bottom_panel.agents_error =>
+                    || self.workspaces[&thread].bottom_panel.agent_updates
+                        == AgentUpdates::Unavailable =>
             {
                 self.watch_background_agents(cx);
             }
@@ -700,7 +948,7 @@ impl Desktop {
                         .trace_panel(&thread.id, width, window, cx)
                         .into_any_element(),
                     PanelTab::Background => self
-                        .background_activity(thread, panel, width, window, cx)
+                        .background_activity(thread, panel, window, cx)
                         .into_any_element(),
                 };
                 contents.child(
