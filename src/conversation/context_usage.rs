@@ -1,6 +1,7 @@
 use super::*;
 use gpui_component::tooltip::Tooltip;
 use std::{
+    f32::consts::TAU,
     io::{Read, Seek, SeekFrom},
     time::Duration,
 };
@@ -108,10 +109,12 @@ impl Desktop {
 
     pub(super) fn composer_status_controls(&self, window: &Window, cx: &Context<Self>) -> Div {
         let usage = self.context_usage.as_ref().and_then(|watch| watch.usage);
-        let (value, tooltip) = match usage {
+        let (fraction, value, tooltip) = match usage {
             Some(usage) => {
-                let percent = (100. * usage.tokens as f64 / usage.capacity as f64).round();
+                let fraction = usage.tokens as f64 / usage.capacity as f64;
+                let percent = 100. * fraction;
                 (
+                    fraction as f32,
                     format!("{percent:.0}%"),
                     format!(
                         "{percent:.0}% of the context window used ({} of {} tokens)",
@@ -119,18 +122,53 @@ impl Desktop {
                     ),
                 )
             }
-            None => ("—".into(), "Context usage unavailable".into()),
+            None => (0., "—".into(), "Context usage unavailable".into()),
         };
         let tooltip: SharedString = tooltip.into();
         let _control_name = format!("Context usage/{value}");
+        let foreground = cx.theme().muted_foreground;
+        let track = foreground.opacity(0.3);
         let context = h_flex()
             .id("context-usage")
-            .gap_1()
-            .h_6()
-            .text_xs()
-            .text_color(cx.theme().muted_foreground)
-            .child(Icon::new(IconName::ChartPie).with_size(px(14.)))
-            .child(value)
+            .size_6()
+            .justify_center()
+            .child(
+                div()
+                    .relative()
+                    .size_4()
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded_full()
+                            .border_2()
+                            .border_color(if fraction >= 1. { foreground } else { track }),
+                    )
+                    .when(fraction > 0. && fraction < 1., |ring| {
+                        ring.child(
+                            canvas(
+                                |_, _, _| (),
+                                move |bounds, (), window, _| {
+                                    let center = bounds.center();
+                                    let radius = bounds.size.width / 2. - px(1.);
+                                    let radii = point(radius, radius);
+                                    let angle = TAU * fraction;
+                                    let (sin, cos) = angle.sin_cos();
+                                    let start = point(center.x, center.y - radius);
+                                    let end =
+                                        point(center.x + radius * sin, center.y - radius * cos);
+                                    let mut arc = PathBuilder::stroke(px(2.));
+                                    arc.move_to(start);
+                                    arc.arc_to(radii, px(0.), fraction > 0.5, true, end);
+                                    if let Ok(path) = arc.build() {
+                                        window.paint_path(path, foreground);
+                                    }
+                                },
+                            )
+                            .size_full(),
+                        )
+                    }),
+            )
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx));
 
         h_flex()
