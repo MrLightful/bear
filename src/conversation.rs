@@ -4,6 +4,7 @@ pub(crate) mod archive_names;
 mod attachments;
 mod backlog;
 mod bottom_panel;
+mod context_usage;
 mod document_tabs;
 mod file_tree;
 pub(crate) mod follow_ups;
@@ -240,6 +241,7 @@ pub struct Desktop {
     launch_model_options: ModelOptions,
     model_picker: Option<Entity<ListState<Models>>>,
     mcp_status: Option<mcp_status::McpStatus>,
+    context_usage: Option<context_usage::ContextUsageWatch>,
     mcp_status_focus: FocusHandle,
     model_catalogs: HashMap<(ProviderInstanceId, PathBuf), Entity<ProviderCatalog>>,
     checkout_preload: Option<Task<()>>,
@@ -458,6 +460,7 @@ impl Desktop {
             launch_model_options: ModelOptions::default(),
             model_picker: None,
             mcp_status: None,
+            context_usage: None,
             mcp_status_focus: cx.focus_handle(),
             model_catalogs: HashMap::new(),
             checkout_preload: None,
@@ -1023,6 +1026,7 @@ impl Desktop {
         self.model_picker = None;
         self.launch_workspace.close_picker();
         self.current = Some(snapshot);
+        self.watch_context_usage(cx);
         self.watch_background_agents(cx);
         self.side_chat_updates = None;
         self.restore_side_chats(&id, window, cx);
@@ -1294,6 +1298,7 @@ impl Desktop {
             self.checkout_unavailable = self.checkout_unavailable_for(&thread.id);
             let previous_sequence = old.history.sequence;
             self.current = Some(thread);
+            self.watch_context_usage(cx);
             self.refresh_traces(Some(previous_sequence));
         }
         Ok(())
@@ -1462,6 +1467,7 @@ impl Desktop {
         self.command_log = None;
         self.evict_current_workspace_media(cx);
         self.current = None;
+        self.context_usage = None;
         self.pull_request_watch = None;
         self.pull_request = None;
         self.launch_workspace = LaunchWorkspace::default();
@@ -2349,7 +2355,7 @@ impl Desktop {
                         .child(self.model_control(cx))
                         .child(div().flex_1().min_w_0())
                         .child(self.save_backlog_button(draft_unavailable, cx))
-                        .child(self.mcp_status_control(window, cx))
+                        .child(self.composer_status_controls(window, cx))
                         .child(
                             self.send_controls(
                                 &self.starter_attachments,
@@ -2688,7 +2694,7 @@ impl Desktop {
                             .gap_2()
                             .child(self.model_control(cx))
                             .child(div().flex_1().min_w_0())
-                            .child(self.mcp_status_control(window, cx))
+                            .child(self.composer_status_controls(window, cx))
                             .child(
                                 h_flex()
                                     .gap_2()
