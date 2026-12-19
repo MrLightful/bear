@@ -1,0 +1,20 @@
+{
+  "name": "walkthrough",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "bash export.sh && npm run player",
+    "player": "node player.cjs",
+    "preview": "node render.cjs --preview",
+    "test": "node verify.cjs",
+    "test:player": "npm run player && node check.cjs"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "1.2.1"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.0"
+  }
+}
