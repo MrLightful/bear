@@ -206,6 +206,8 @@ function frame(time) {
     g.globalAlpha = url
     g.textAlign = 'center'
     label('github.com/MrLightful/bear', 960, 681 - 18 * url, 40, false, '#59412f')
+    g.globalAlpha = q(32.04, 0.37)
+    label('Music · “Breath” (edited) by KV · www.free-stock-music.com · CC BY 4.0', 960, 966, 26, false, '#59412f')
     g.restore()
   }
 }
@@ -250,7 +252,8 @@ const camera = [
   [-6.91, 0.73, 691, 368, 2.16],
   [-3.87, 0.67, 691, 211, 2.1],
   [-1.76, 0.8, 710, 288, 2.14],
-  [-0.25, 0.94, 160, 375, 2.26],
+  [-0.38, 0.96, 160, 769, 2.26],
+  [1.23, 0.87, 160, 276, 2.26],
   [4.8, 0.9, 695, 515, 2.12],
   [9.85, 0.7, 695, 515, 2.12],
   [12.99, 0.89, 1270, 599, 2.85],
@@ -273,8 +276,8 @@ const mouse = [
   [-3.77, 0.71, 676, 298],
   [-2.75, 0.68, 994, 308],
   [-1.5, 0.8, 839, 365],
-  [-0.25, 1, 195, 472],
-  [1.53, 0.59, 176, 313],
+  [-0.38, 0.96, 195, 878],
+  [1.23, 0.87, 176, 313],
   [3.1, 0.64, 207, 379],
   [5, 0.64, 359, 576],
   [5.93, 0.55, 753, 614],
@@ -332,7 +335,7 @@ function scene() {
     intro()
     return
   }
-  if (t < 5.75) statusSidebar()
+  if (t >= 0 && t < 5) statusSidebar()
   if (t >= 25.86) {
     suggest()
     return
@@ -455,16 +458,20 @@ function control(x, y, w, s, primary = false, hover = false) {
   g.restore()
 }
 function statusSidebar() {
-  const fold = q(-0.74, 0.65) * (1 - q(5.25, 0.5))
-  if (!fold) return
-  box(17, 431, 270, 487, 0, bg)
-  crop(19, 829, 268, 70, 19, mix(829, 437, fold))
-  g.save()
-  g.globalAlpha = q(0.06, 0.52) * (1 - q(4.72, 0.42))
-  const y = t < 1.8 ? 438 : t < 3.38 ? 251 : 332
-  box(18, y, 267, y === 332 ? 97 : 73, 8, '#ffb66126')
-  box(18, y + 4, 3, y === 332 ? 89 : 65, 2, orange)
-  g.restore()
+  // Keep the screenshot's top and bottom groups fixed. Only the camera moves.
+  for (const [start, end, y, height] of [
+    [0, 1.8, 829, 70],
+    [1.8, 3.38, 251, 73],
+    [3.38, 5, 332, 97],
+  ]) {
+    const opacity = q(start, 0.24) * (1 - q(end - 0.24, 0.24))
+    if (!opacity) continue
+    g.save()
+    g.globalAlpha = opacity
+    box(18, y, 267, height, 8, '#ffb66126')
+    box(18, y + 4, 3, height - 8, 2, orange)
+    g.restore()
+  }
 }
 function intro() {
   if (t < -10.46) return
