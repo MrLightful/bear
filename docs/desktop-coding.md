@@ -109,7 +109,7 @@ Use **↑** and **↓** to move through the suggestions, **Enter** or **Tab** to
 
 ## Launch a conversation in another repository
 
-With a local provider that supports Bear’s agent tools, open **+ → Attach repository** in the composer during an active run. Choose **Allow** for a repository in a saved project. The agent can find the repository with `project_list`, inspect it, and launch a separate conversation there with `thread_launch`. It can read the launched conversation or wait for it to finish. Choose **Revoke** from the same menu to withdraw repository access for subsequent tool calls. The repository grant expires with the run. The source conversation keeps access to threads it already launched.
+With a local provider that supports Bear’s agent tools, `project_list` shows saved repositories from active projects. An entry with `canLaunch: false` needs access. During the run, open **+ → Attach repository** in the composer and choose **Allow** for the destination. The agent can pass its `projectId` to inspect branches and worktrees, read issues and pull requests from the GitHub remote selected when the repository was attached, or launch a separate conversation with `thread_launch`. The agent can read the launched conversation or wait for it to finish. Choose **Revoke** from the same menu to withdraw access for subsequent calls. The destination stays discoverable, and the source conversation keeps access to threads it already launched. Repository grants expire with the run.
 
 ## Check MCP servers
 

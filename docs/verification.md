@@ -2,7 +2,7 @@
 
 ## State compatibility
 
-The Huggler revision that adds cross-project tools upgrades the local SQLite database to schema 51. Keep a pre-upgrade state backup if you need to roll back to a Bear build that only understands schema 50.
+Cross-project repository grants upgrade the local SQLite database to schema 52. Keep a pre-upgrade state backup if you need to roll back to an earlier Bear build.
 
 ## macOS desktop checks
 
