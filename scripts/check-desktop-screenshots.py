@@ -43,6 +43,7 @@ def settings_steps(shot, checkout):
 def workspace_steps(shot, checkout):
     return [
         {"resize": [1120, 740]}, *shot("starter", "First message"),
+        {"right_of": ["MCP server status", "Context usage/—"]},
         *shot("starter-message-input", "First message", component="First message"),
         {"click": "Choose project"}, *shot("project-picker", f"project/{checkout.name}"),
         {"click": f"project/{checkout.name}"},
@@ -92,6 +93,8 @@ def workspace_steps(shot, checkout):
         {"click": "MCP server status"}, *shot("mcp-servers", "MCP/Workspace Tools/3 tools"),
         {"key": "escape"},
         *send_message("command output"), *shot("questions", "Submit answers"),
+        {"see": "Context usage/25%"},
+        {"right_of": ["MCP server status", "Context usage/25%"]},
         {"click": "activity/2 tool calls"}, {"click": "Command 1 output"}, {"contains": "command-output/"},
         *shot("command-output", "Command 1 output"), {"click": "Command 1 output"},
         {"click": "Message"}, {"type": "Review the result."}, {"click": "Queue message"},
@@ -106,7 +109,8 @@ def workspace_steps(shot, checkout):
         {"clipboard_contains": "⟦Attachment 2: report.pdf⟧"}, {"key": "right"},
         *shot("attachment-draft", "Remove report.pdf"),
         {"click": "Send"}, {"see": "You/Review this"},
-        *shot("conversation", "Ready/Review the workspace/Completed"),
+        {"see": "Ready/Review the workspace/Completed"},
+        *shot("conversation", "Context usage/10%"),
         {"resize": [640, 640]}, *shot("conversation-compact", "Message"),
     ]
 
@@ -164,6 +168,7 @@ exec "$HUGGLER_SCREENSHOT_CODEX_FIXTURE" "$@"
     shell.write_text("#!/bin/sh\nexport PS1='atlas $ '\nexec /bin/bash --noprofile --norc -i\n")
     shell.chmod(0o755)
     env.update(
+        CODEX_HOME=str(case / "codex-home"),
         HUGGLER_CODEX=str(codex),
         HUGGLER_CLAUDE_ACP=str(case / "missing-claude-agent"),
         HUGGLER_SCREENSHOT_CODEX_FIXTURE=str(ROOT / "tests/fixtures/context-provider.py"),
@@ -178,7 +183,7 @@ exec "$HUGGLER_SCREENSHOT_CODEX_FIXTURE" "$@"
         ).fetchone()
     attachment = f"attachment/{message}"
     second = run_window(executable, state, [
-        {"resize": [1120, 740]}, {"click": f"{attachment}/0/diagram.png"},
+        {"resize": [1120, 740]}, {"see": "Context usage/10%"}, {"click": f"{attachment}/0/diagram.png"},
         *shot("image-attachment", "image preview/diagram.png"),
         *shot("attachment-image", "image preview/diagram.png", component="image preview/diagram.png"),
         {"click": f"{attachment}/0/diagram.png"}, {"click": f"{attachment}/1/report.pdf"},

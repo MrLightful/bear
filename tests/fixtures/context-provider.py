@@ -326,6 +326,20 @@ for line in sys.stdin:
         prompt = params["input"][0]["text"]
         turn = str(uuid4())
         result = {"turn": {"id": turn}}
+        if os.environ.get("HUGGLER_SCREENSHOT_CODEX_FIXTURE") and not ephemeral:
+            rollout = Path(os.environ["CODEX_HOME"]) / "sessions/2026/01/01" / (
+                f"rollout-2026-01-01T00-00-00-{session}.jsonl"
+            )
+            rollout.parent.mkdir(parents=True, exist_ok=True)
+            with rollout.open("a") as stream:
+                tokens = 32000 if prompt == "command output" else 12800
+                print(json.dumps({"type": "event_msg", "payload": {
+                    "type": "token_count", "info": {
+                        "last_token_usage": {"total_tokens": tokens},
+                        "total_token_usage": {"total_tokens": 52000},
+                        "model_context_window": 128000,
+                    },
+                }}), file=stream)
         if prompt == "command output":
             emit(method="item/started", params={"threadId": session, "turnId": turn, "item": {
                 "type": "commandExecution", "id": "build", "command": "make check", "status": "inProgress"}})
