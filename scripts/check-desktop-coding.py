@@ -639,6 +639,34 @@ def check_transcript(binary):
     print("Native transcript activity, tool trace filters and saved command output passed")
 
 
+def check_manual_compaction(binary, screenshot=None):
+    with tempfile.TemporaryDirectory(prefix="bear manual compaction ") as tmp:
+        root = Path(tmp)
+        checkout = root / "checkout"
+        state = root / "state"
+        subprocess.run(["git", "init", "-q", checkout], check=True)
+        env = isolated_env(root)
+        env.update(
+            HUGGLER_CODEX=str(ROOT / "tests/fixtures/desktop-transcript-peer.py"),
+            HUGGLER_MANUAL_COMPACTION_FIXTURE="1",
+        )
+        run_window(binary, state, [
+            *launch_thread(checkout, "Manual compaction"),
+            *send_message("Keep this context."),
+            {"see": "Codex/Context saved."},
+            *send_message("/compact"),
+            {"see": "Context compacted"},
+            *([{"screenshot": {"name": "Manual context compaction", "path": str(screenshot)}}]
+              if screenshot else []),
+        ], env)
+        run_window(binary, state, [
+            {"see": "Context compacted"},
+            *send_message("Continue after compaction."),
+            {"see": "Codex/Continued after compaction."},
+        ], env)
+    print("Native manual compaction uses the existing Codex thread and survives relaunch")
+
+
 def check_virtual_lists(binary):
     recorded = ("/bin/zsh -lc 'python3 " + "x" * 512)[:512]
     with tempfile.TemporaryDirectory(prefix="huggler virtual lists ") as tmp:
@@ -816,6 +844,7 @@ if __name__ == "__main__":
     check(binary)
     check_editor_reload(binary)
     check_transcript(binary)
+    check_manual_compaction(binary)
     check_virtual_lists(binary)
     check_background_agents(binary)
     check_background_process(binary)

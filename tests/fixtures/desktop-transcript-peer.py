@@ -7,6 +7,8 @@ import time
 
 assert sys.argv[1:] == ["app-server"]
 session = "transcript-fixture"
+manual = os.environ.get("HUGGLER_MANUAL_COMPACTION_FIXTURE") == "1"
+resumed = False
 turn = "review"
 
 def emit(**frame):
@@ -18,7 +20,7 @@ def complete(item_id, item_type, **fields):
         "item": {"id": item_id, "type": item_type, **fields},
     })
 
-def finish_child(thread, turn, text):
+def finish_turn(thread, turn, text):
     emit(method="item/completed", params={
         "threadId": thread, "turnId": turn,
         "item": {"id": f"{thread}-reply", "type": "agentMessage", "phase": "final_answer",
@@ -35,14 +37,44 @@ for line in sys.stdin:
     method = frame.get("method")
     if method in ("thread/start", "thread/resume"):
         result = {"thread": {"id": session}}
+        if method == "thread/resume" and manual:
+            assert frame["params"]["threadId"] == session
+            resumed = True
     elif method == "model/list":
         result = {"data": []}
     elif method == "turn/start":
+        if manual:
+            text = frame["params"]["input"][0]["text"]
+            assert text in ("Keep this context.", "Continue after compaction.")
+            if text == "Continue after compaction.":
+                assert resumed
+            turn = "before-compact" if text == "Keep this context." else "after-compact"
         result = {"turn": {"id": turn}}
+    elif method == "thread/compact/start":
+        assert manual and resumed and frame["params"] == {"threadId": session}
+        result = {}
     else:
         result = {}
     emit(id=frame["id"], result=result)
+    if method == "thread/compact/start":
+        turn = "manual-compact"
+        emit(method="turn/started", params={
+            "threadId": session, "turn": {"id": turn, "status": "inProgress", "items": []},
+        })
+        emit(method="item/started", params={
+            "threadId": session, "turnId": turn,
+            "item": {"id": "compact", "type": "contextCompaction"},
+        })
+        complete("compact", "contextCompaction")
+        emit(method="turn/completed", params={
+            "threadId": session, "turn": {"id": turn, "status": "completed"},
+        })
+        continue
     if method != "turn/start":
+        continue
+    if manual:
+        finish_turn(session, turn, "Context saved." if turn == "before-compact"
+                    else "Continued after compaction.")
         continue
     if os.environ.get("HUGGLER_BACKGROUND_FIXTURE") == "1":
         child = "background-child"
@@ -54,11 +86,11 @@ for line in sys.stdin:
         complete("spawn-checker", "subAgentActivity", kind="started",
                  agentThreadId="background-checker", agentPath="/root/checker")
         emit(method="turn/started", params={"threadId": "background-checker", "turn": {"id": "check"}})
-        finish_child("background-checker", "check", "I checked the fixtures.")
+        finish_turn("background-checker", "check", "I checked the fixtures.")
         complete("reply", "agentMessage", phase="final_answer", text="The review is delegated.")
         emit(method="turn/completed", params={"threadId": session, "turn": {"id": turn, "status": "completed"}})
         time.sleep(5)
-        finish_child(child, child_turn, "I reviewed the changes. The new workflow passes.")
+        finish_turn(child, child_turn, "I reviewed the changes. The new workflow passes.")
         continue
     if os.environ.get("HUGGLER_TRACE_LIST_FIXTURE") == "1":
         for index in range(55):

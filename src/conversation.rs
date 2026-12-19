@@ -1945,6 +1945,12 @@ impl Desktop {
             }
             return Ok(());
         }
+        let compact = text.trim() == "/compact";
+        if compact && !attachments.is_empty(&text) {
+            return Err(huggler::Error::Invalid(
+                "Remove the draft attachments before running /compact.".into(),
+            ));
+        }
         if thread.foreground_run.is_none() && thread.queued_count == 0 {
             let archived = self.runtime.thread_checkout_is_archived(&thread.id)?;
             self.checkout_unavailable = archived || !self.workspaces[&thread.id].root.is_dir();
@@ -1954,10 +1960,13 @@ impl Desktop {
                 return Ok(());
             }
         }
-        let steer = attachments.is_empty(&text)
+        let steer = !compact
+            && attachments.is_empty(&text)
             && self.settings.read(cx).preferences().follow_up == FollowUp::Steer;
         let steering_text = steer.then(|| suggestions::provider_text(&text).into_owned());
-        let action = if let Some(text) = &steering_text {
+        let action = if compact {
+            Action::Compact
+        } else if let Some(text) = &steering_text {
             Action::SendAuto { text: text.clone() }
         } else {
             attachments.action(&text)
