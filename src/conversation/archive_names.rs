@@ -1,4 +1,4 @@
-//! Huggler 62313f5 restores a removed worktree at its recorded path and keeps
+//! Huggler restores a removed worktree at its recorded path and keeps
 //! project.root reserved in the meantime. Move the *reservation*, never the
 //! checkout, out of the short-name pool. Keep this schema adapter isolated until
 //! Huggler exposes relocation through its workspace API.
@@ -23,7 +23,10 @@ fn database(state: &Path) -> Result<Connection> {
         OpenFlags::SQLITE_OPEN_READ_WRITE,
     )?;
     ensure!(
-        db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 51,
+        matches!(
+            db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?,
+            51 | 52
+        ),
         "Review archived worktree relocation for this Huggler schema"
     );
     db.execute_batch("PRAGMA foreign_keys=ON")?;

@@ -167,6 +167,9 @@ fn main() -> Result<()> {
     }
     prefs.configure_providers(&mut options, &state)?;
     let executor = tokio::runtime::Runtime::new()?;
+    options.agent_project_catalog = Some(Arc::new(settings::projects::AgentProjectCatalog(
+        state.clone(),
+    )));
     options.agent_repository_access = Some(Arc::new(github::AgentGitHubAccess(
         executor.handle().clone(),
     )));

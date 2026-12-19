@@ -187,16 +187,57 @@ for line in sys.stdin:
             assert issue["title"] == "Fixture issue"
             finish("Verified Bear management tools")
         elif text == "Exercise cross-project launch":
-            source, = call("project_list")["projects"]
-            approve_mcp("project_list")
-            destination, = [entry for entry in call("project_list")["projects"]
-                            if entry["projectId"] != source["projectId"]]
-            assert destination["title"] == "Destination" and destination["canLaunch"]
+            catalog = call("project_list")
+            source_id = catalog["projectId"]
+            projects = catalog["projects"]
+            assert len(projects) == 4
+            source, = [entry for entry in projects if entry["projectId"] == source_id]
+            assert source["canLaunch"]
+            destinations = [entry for entry in projects if entry["projectId"] != source_id]
+            assert all(not entry["canLaunch"] for entry in destinations)
+            main_checkout, = [entry for entry in destinations
+                              if entry["title"] == "Source repository"]
+            main_id = main_checkout["projectId"]
+            assert call("project_read", projectId=main_id)["code"] == "forbidden"
+            assert all(not Path(entry["title"]).is_absolute() and "/" not in entry["title"]
+                       for entry in destinations)
+            approve_mcp("project_read")
+            assert Path(call("project_read", projectId=main_id)["root"]).name == "project"
+            projects = [{**entry, "canLaunch": True} if entry["projectId"] == main_id else entry
+                        for entry in projects]
+            destination, = [entry for entry in destinations
+                            if entry["repositoryName"] == "destination"]
             project_id = destination["projectId"]
+            first_page = call("project_list", query="destination", limit=1)
+            assert first_page["nextCursor"]
+            last_page = call("project_list", query="destination", limit=1,
+                             cursor=first_page["nextCursor"])
+            assert not last_page["nextCursor"]
+            assert first_page["projects"] + last_page["projects"] == [
+                entry for entry in destinations if entry["title"] == "Destination"
+            ]
+            assert call("project_read", projectId=project_id)["code"] == "forbidden"
+            assert call("repository_list", projectId=project_id)["code"] == "forbidden"
+            approve_mcp("project_list")
+            allowed, = [entry for entry in call("project_list")["projects"]
+                        if entry["projectId"] == project_id]
+            assert allowed == {**destination, "canLaunch": True}
             project = call("project_read", projectId=project_id)
             assert Path(project["root"]).name == "destination"
             assert call("project_refs", projectId=project_id)["refs"]
             assert call("worktree_list", projectId=project_id)["worktrees"]
+            repository, = call("repository_list", projectId=project_id)["repositories"]
+            assert repository["repository"] == "fixture/destination"
+            binding_id = repository["bindingId"]
+            assert call("issue_read", projectId=project_id, bindingId=binding_id,
+                        number=12)["issue"]["title"] == "Destination issue"
+            issues = call("issue_list", projectId=project_id, limit=1)
+            assert [issue["number"] for issue in issues["issues"]] == [12]
+            assert issues["bindingId"] == binding_id
+            pulls = call("pull_request_list", projectId=project_id, limit=1)
+            assert [pull["number"] for pull in pulls["pullRequests"]] == [31]
+            assert pulls["bindingId"] == binding_id
+            assert call("issue_read", bindingId=binding_id, number=12)["code"] == "forbidden"
             launch = dict(title="Cross-project conversation", projectId=project_id,
                           workspaceStrategy={"type": "worktree", "baseRef": "refs/heads/main"},
                           prompt="Report the managed checkout", clientRequestId="cross-project")
@@ -208,8 +249,10 @@ for line in sys.stdin:
                         timeoutMs=4000)["status"] == "completed"
             assert call("thread_read", **target)["messages"][0]["message"]["text"] == receipt["checkoutPath"]
             approve_mcp("project_read")
-            assert call("project_list")["projects"] == [source]
+            assert call("project_list")["projects"] == projects
             assert call("project_read", projectId=project_id)["code"] == "forbidden"
+            assert call("issue_read", projectId=project_id, bindingId=binding_id,
+                        number=12)["code"] == "forbidden"
             assert call("thread_launch", **{**launch, "clientRequestId": "after-revoke"})["code"] == "forbidden"
             assert call("thread_read", **target)["messages"]
             finish("Verified cross-project access")

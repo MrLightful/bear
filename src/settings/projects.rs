@@ -143,8 +143,43 @@ impl SavedProject {
         }
     }
 
+    pub(crate) fn repository_title(&self, root: &Path) -> String {
+        if self.repositories.len() == 1 {
+            self.name.clone()
+        } else {
+            format!(
+                "{} / {}",
+                self.name,
+                root.file_name()
+                    .unwrap_or(root.as_os_str())
+                    .to_string_lossy()
+            )
+        }
+    }
+
     pub(crate) fn checkouts(&self) -> impl Iterator<Item = &PathBuf> {
         self.repositories.iter()
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct AgentProjectCatalog(pub PathBuf);
+
+impl huggler::application::AgentProjectCatalog for AgentProjectCatalog {
+    fn repositories(&self) -> Vec<(PathBuf, String)> {
+        let Ok(prefs) = Preferences::load(&self.0) else {
+            return Vec::new();
+        };
+        let mut seen = HashSet::new();
+        let mut entries = Vec::new();
+        for project in prefs.projects.iter().filter(|project| !project.archived) {
+            for checkout in project.checkouts() {
+                if seen.insert(checkout.clone()) {
+                    entries.push((checkout.clone(), project.repository_title(checkout)));
+                }
+            }
+        }
+        entries
     }
 }
 

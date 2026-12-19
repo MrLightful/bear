@@ -1,6 +1,6 @@
 use super::*;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
-use huggler::{Project, ProjectId, application::AgentProjectAccess};
+use huggler::{ProjectId, RepositoryBindingId, application::AgentProjectAccess};
 
 #[derive(Default)]
 pub(super) struct ProjectAccess {
@@ -88,6 +88,7 @@ impl Desktop {
         {
             return None;
         }
+        let project_root = self.runtime.thread_project_root(&thread.id).ok()?;
         let settings = self.settings.read(cx);
         let mut seen = HashSet::new();
         let mut destinations = Vec::new();
@@ -107,26 +108,12 @@ impl Desktop {
             .filter(|project| !project.archived)
         {
             for root in project.checkouts() {
-                if root == &workspace.root
-                    || workspace.main_worktree.as_ref() == Some(root)
-                    || !seen.insert(root.clone())
-                {
+                if root == &project_root || !seen.insert(root.clone()) {
                     continue;
                 }
-                let title = if project.repositories.len() == 1 {
-                    project.name.clone()
-                } else {
-                    format!(
-                        "{} / {}",
-                        project.name,
-                        root.file_name()
-                            .unwrap_or(root.as_os_str())
-                            .to_string_lossy()
-                    )
-                };
                 destinations.push(Destination {
                     root: root.clone(),
-                    title,
+                    title: project.repository_title(root),
                     granted: false,
                 });
             }
@@ -177,7 +164,16 @@ impl Desktop {
 
         let runtime = self.runtime.clone();
         let checkout = root.clone();
-        let registration = cx.background_spawn(async move { runtime.open_project(checkout) });
+        let registration = cx.background_spawn(async move {
+            let project = runtime.open_project(&checkout)?;
+            if project.root != checkout {
+                return Err(huggler::Error::Invalid(
+                    "The saved Git checkout has moved.".into(),
+                ));
+            }
+            let binding = crate::github::bind_agent_project_repository(&runtime, &project);
+            Ok((project.id, binding))
+        });
         cx.spawn(async move |view, cx| {
             let result = registration.await;
             let _ = view.update(cx, |view, cx| {
@@ -185,8 +181,14 @@ impl Desktop {
                     return;
                 };
                 workspace.project_access.registering = false;
-                let result = result.and_then(|project| {
-                    view.set_project_access(&thread, &run, &root, Some((title, project)), cx)
+                let result = result.and_then(|(project, binding)| {
+                    view.set_project_access(
+                        &thread,
+                        &run,
+                        &root,
+                        Some((title, project, binding)),
+                        cx,
+                    )
                 });
                 view.report_project_access(&thread, result, cx);
             });
@@ -211,7 +213,7 @@ impl Desktop {
         thread: &ThreadId,
         run: &RunId,
         root: &Path,
-        grant: Option<(String, Project)>,
+        grant: Option<(String, ProjectId, Option<RepositoryBindingId>)>,
         cx: &App,
     ) -> huggler::Result<()> {
         let foreground = self.runtime.detail(thread, None, "", 1)?.foreground_run;
@@ -229,7 +231,7 @@ impl Desktop {
             access.run = Some(run.clone());
             access.grants.clear();
         }
-        let Some((title, project)) = grant else {
+        let Some((title, project, binding)) = grant else {
             if let Some(grant) = access.grants.get(root) {
                 self.runtime
                     .set_agent_project_access(run, &grant.project, None)?;
@@ -250,27 +252,19 @@ impl Desktop {
                 "The repository is no longer in an active project.".into(),
             ));
         }
-        if project.root != root {
-            return Err(huggler::Error::Invalid(
-                "The saved Git checkout has moved.".into(),
-            ));
-        }
         self.runtime.set_agent_project_access(
             run,
-            &project.id,
+            &project,
             Some(&AgentProjectAccess {
                 title: title.clone(),
                 can_launch: true,
+                repository_bindings: Some(binding.into_iter().collect()),
                 ..Default::default()
             }),
         )?;
-        access.grants.insert(
-            root.to_owned(),
-            ProjectGrant {
-                title,
-                project: project.id,
-            },
-        );
+        access
+            .grants
+            .insert(root.to_owned(), ProjectGrant { title, project });
         Ok(())
     }
 }

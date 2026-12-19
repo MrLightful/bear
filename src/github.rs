@@ -56,6 +56,25 @@ pub(crate) fn bind_agent_repositories<'a>(
     }
 }
 
+pub(crate) fn bind_agent_project_repository(
+    runtime: &Huggler,
+    project: &huggler::Project,
+) -> Option<huggler::RepositoryBindingId> {
+    let repository = git::checkout_github_repository(&project.root).ok()?;
+    match runtime.bind_repository(
+        &project.id,
+        Driver::GitHub,
+        &github_api_origin(),
+        &repository,
+    ) {
+        Ok(binding) => Some(binding.id),
+        Err(error) => {
+            eprintln!("Could not register GitHub repository for agent tools: {error}");
+            None
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Create,
