@@ -5,7 +5,7 @@ pub(super) use response_image::load_github_avatar;
 use super::{
     Desktop, attachments,
     document_tabs::{Document, open_workspace_file},
-    pull_requests, suggestions,
+    history_at_bottom, pull_requests, suggestions,
     transcript::transcript_muted,
 };
 use crate::github::Checkout;
@@ -20,7 +20,9 @@ use markdown::mdast::Node;
 use percent_encoding::percent_decode_str;
 use std::{
     borrow::Cow,
+    cell::Cell,
     path::{Component, Path, PathBuf},
+    rc::Rc,
     sync::Arc,
 };
 
@@ -230,7 +232,26 @@ pub(crate) struct ResponseRenderContext<'a> {
     pub(crate) pull_request_repositories: &'a [String],
     pub(crate) desktop: Option<WeakEntity<Desktop>>,
     pub(crate) executor: &'a tokio::runtime::Handle,
-    pub(crate) scroll: &'a ScrollHandle,
+    pub(crate) preview_scroll: PreviewScroll,
+}
+
+#[derive(Clone)]
+pub(crate) enum PreviewScroll {
+    Deferred(Rc<Cell<bool>>),
+    Immediate(ScrollHandle),
+}
+
+impl PreviewScroll {
+    fn content_changed(&self) {
+        match self {
+            Self::Deferred(changed) => changed.set(true),
+            Self::Immediate(scroll) => {
+                if history_at_bottom(scroll) {
+                    scroll.scroll_to_bottom();
+                }
+            }
+        }
+    }
 }
 
 pub(super) struct Markdown {
@@ -458,7 +479,7 @@ impl MarkdownBlock<'_> {
                     id,
                     &code.value,
                     |window, cx| self.text_block(node, id, window, cx),
-                    images.scroll,
+                    images.preview_scroll.clone(),
                     window,
                     cx,
                 ))

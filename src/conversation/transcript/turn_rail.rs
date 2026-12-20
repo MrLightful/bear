@@ -232,8 +232,13 @@ pub(super) fn render(
                                     .border_0()
                                     .child(marker)
                                     .on_click(move |_, window, _| {
-                                        jump.scroll_to_top_of_item(first_turn_item + index);
-                                        window.refresh();
+                                        if let Some(turn) =
+                                            jump.bounds_for_item(first_turn_item + index)
+                                        {
+                                            let y = jump.bounds().top() - turn.top();
+                                            jump.set_offset(point(jump.offset().x, y));
+                                            window.refresh();
+                                        }
                                     }),
                             )
                     )

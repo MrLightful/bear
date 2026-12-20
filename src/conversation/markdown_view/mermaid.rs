@@ -1,4 +1,5 @@
-use super::super::{history_at_bottom, svg_preview, transcript::transcript_muted};
+use super::super::{svg_preview, transcript::transcript_muted};
+use super::PreviewScroll;
 use anyhow::{Result, ensure};
 use gpui::{prelude::*, *};
 use gpui_component::{
@@ -45,7 +46,7 @@ pub(super) fn render(
     id: &str,
     source: &str,
     code_block: impl FnOnce(&mut Window, &mut App) -> Option<Div>,
-    scroll: &ScrollHandle,
+    scroll: PreviewScroll,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
@@ -60,16 +61,13 @@ pub(super) fn render(
         })
         .detach();
         let source = source.clone();
-        let scroll = scroll.clone();
         let task = cx
             .background_executor()
             .spawn(async move { rasterize(&source, dark) });
         cx.spawn(async move |preview, cx| {
             let diagram = task.await;
             let _ = preview.update(cx, |preview: &mut Preview, cx| {
-                if history_at_bottom(&scroll) {
-                    scroll.scroll_to_bottom();
-                }
+                scroll.content_changed();
                 preview.diagram = Some(diagram);
                 cx.notify();
             });
