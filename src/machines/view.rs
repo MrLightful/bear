@@ -3,7 +3,8 @@ use crate::{
     conversation::{
         conversation_error_response,
         markdown_view::{
-            ResponseRenderContext, caption, contains_mention_links, contains_mermaid_fence, prose,
+            PreviewScroll, ResponseRenderContext, caption, contains_mention_links,
+            contains_mermaid_fence, prose,
         },
         permission_card,
     },
@@ -509,7 +510,7 @@ impl RemoteProject {
                 checkout: None,
                 desktop: None,
                 executor: &self.executor,
-                scroll: &self.history_scroll,
+                preview_scroll: PreviewScroll::Immediate(self.history_scroll.clone()),
             },
             window,
             cx,

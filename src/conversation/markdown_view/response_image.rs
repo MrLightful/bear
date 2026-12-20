@@ -1,8 +1,8 @@
-use super::{InlineImage, ResponseRenderContext, checkout_relative};
+use super::{InlineImage, PreviewScroll, ResponseRenderContext, checkout_relative};
 use crate::conversation::{
     attachments::bounded_image_preview,
     document_tabs::{Document, open_workspace_file},
-    history_at_bottom, pull_requests,
+    pull_requests,
     transcript::transcript_muted,
 };
 use anyhow::{Context as _, Result, ensure};
@@ -154,16 +154,14 @@ enum Preview {
 fn load(
     source: Arc<Source>,
     executor: &tokio::runtime::Handle,
-    scroll: ScrollHandle,
+    scroll: PreviewScroll,
     cx: &mut Context<Preview>,
 ) {
     let task = executor.spawn(source.load());
     cx.spawn(async move |state, cx| {
         let image = task.await.ok().and_then(Result::ok);
         let _ = state.update(cx, |preview, cx| {
-            if history_at_bottom(&scroll) {
-                scroll.scroll_to_bottom();
-            }
+            scroll.content_changed();
             *preview = image.map_or(Preview::Unavailable, Preview::Ready);
             cx.notify();
         });
@@ -203,7 +201,12 @@ pub(super) fn render(
         if matches!(source.as_ref(), Source::Web(_)) {
             Preview::Pending
         } else {
-            load(source.clone(), images.executor, images.scroll.clone(), cx);
+            load(
+                source.clone(),
+                images.executor,
+                images.preview_scroll.clone(),
+                cx,
+            );
             Preview::Loading
         }
     });
@@ -215,7 +218,7 @@ pub(super) fn render(
             let host = url.host_str().unwrap_or_default();
             let caption = format!("{label} · {host}");
             let executor = images.executor.clone();
-            let scroll = images.scroll.clone();
+            let scroll = images.preview_scroll.clone();
             v_flex()
                 .items_start()
                 .gap_1()

@@ -791,7 +791,9 @@ impl Desktop {
                             checkout: None,
                             desktop: None,
                             executor: &self.executor,
-                            scroll: &side.scroll,
+                            preview_scroll: markdown_view::PreviewScroll::Immediate(
+                                side.scroll.clone(),
+                            ),
                         },
                         window,
                         cx,

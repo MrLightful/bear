@@ -11,6 +11,35 @@ import tempfile
 from desktop_check import ROOT, launch_thread, run_window, send_message
 
 
+def check_streaming_scroll(executable, checkout, env):
+    state = checkout / "streaming-scroll-state"
+    name = "Streaming scroll"
+    prompt = "Write a long response"
+    first_chunk = "\n\n".join(f"Streaming paragraph {i}." for i in range(20))
+    env = dict(env, HUGGLER_SCROLL_FIXTURE="1",
+               HUGGLER_CODEX=str(ROOT / "tests/fixtures/desktop-transcript-peer.py"))
+    run_window(executable, state, [
+        {"resize": [1000, 640]},
+        *launch_thread(checkout, name, current=True),
+        *send_message(prompt),
+        {"see": f"writing/{first_chunk}"},
+        {"absent": "Scroll to end"},
+        {"click": f"writing/{first_chunk}"},
+        {"key": "home"},
+        {"in_upper_half": f"You/{prompt}"},
+        {"see": "Scroll to end"},
+        {"contains": "Still streaming."},
+        {"in_upper_half": f"You/{prompt}"},
+        {"see": "Scroll to end"},
+        {"key": "end"},
+        {"absent": "Scroll to end"},
+        {"resize": [1000, 540]},
+        {"absent": "Scroll to end"},
+        {"contains": "The response is complete."},
+        {"absent": "Scroll to end"},
+    ], env)
+
+
 def check_turn_rail(executable, checkout, env):
     state = checkout / "turn-rail-state"
     run_window(executable, state, launch_thread(checkout, "Turn navigation"), env)
@@ -156,6 +185,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         checkout = Path(tmp)
         subprocess.run(["git", "init", "-q", tmp], check=True)
+        check_streaming_scroll(executable, checkout, os.environ)
         check_stash(executable, checkout, os.environ)
         check_virtual_sidebar(executable, checkout, os.environ)
         check_turn_rail(executable, checkout, os.environ)

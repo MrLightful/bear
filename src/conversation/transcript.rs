@@ -566,18 +566,42 @@ impl Desktop {
                 thread.history.older.is_some() || self.before.is_some(),
                 |column| column.child(pager),
             )
-            .child(div().relative().flex_1().min_h_0().child(history).when(
-                !previews.is_empty(),
-                |viewport| {
-                    viewport.child(turn_rail::render(
-                        previews,
-                        &self.history_scroll,
-                        usize::from(show_setup),
-                        window,
-                        cx,
-                    ))
-                },
-            ))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .when(self.before.is_none(), |viewport| {
+                        let scroll = self.history_scroll.clone();
+                        let content_changed = self.history_content_changed.clone();
+                        // Read the live offset against the previous layout just before
+                        // history clamps it to the new content and viewport size.
+                        viewport.child(
+                            canvas(
+                                move |bounds, _, _| {
+                                    let follow = content_changed.replace(false)
+                                        || bounds.size != scroll.bounds().size;
+                                    if follow && scroll.offset().y <= -scroll.max_offset().height {
+                                        scroll.scroll_to_bottom();
+                                    }
+                                },
+                                |_, (), _, _| {},
+                            )
+                            .absolute()
+                            .size_full(),
+                        )
+                    })
+                    .child(history)
+                    .when(!previews.is_empty(), |viewport| {
+                        viewport.child(turn_rail::render(
+                            previews,
+                            &self.history_scroll,
+                            usize::from(show_setup),
+                            window,
+                            cx,
+                        ))
+                    }),
+            )
     }
 
     pub(super) fn scroll_to_end(&mut self, cx: &mut Context<Self>) {
@@ -613,7 +637,9 @@ impl Desktop {
             pull_request_repositories: &self.pull_request_repositories,
             desktop: Some(cx.weak_entity()),
             executor: &self.executor,
-            scroll: &self.history_scroll,
+            preview_scroll: markdown_view::PreviewScroll::Deferred(
+                self.history_content_changed.clone(),
+            ),
         }
     }
 

@@ -67,9 +67,11 @@ use huggler::{
     ModelOptions, Provider, ProviderInstanceId, RunId, SteerOutcome, ThreadId,
 };
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
 };
 use uuid::Uuid;
@@ -222,6 +224,7 @@ pub struct Desktop {
     file_preview: Option<((huggler::MessageId, usize), attachments::FilePreview)>,
     thread_updates: Option<Task<()>>,
     history_scroll: ScrollHandle,
+    history_content_changed: Rc<Cell<bool>>,
     checkout: Entity<InputState>,
     picked_checkout: Option<projects::CheckoutSelection>,
     project_picker: Option<Entity<ListState<projects::ProjectPicker>>>,
@@ -426,6 +429,7 @@ impl Desktop {
             file_preview: None,
             thread_updates: None,
             history_scroll: ScrollHandle::new(),
+            history_content_changed: Rc::default(),
             checkout: cx.new(|cx| {
                 InputState::new(window, cx)
                     .default_value(
@@ -868,11 +872,8 @@ impl Desktop {
                 message,
                 unsent_message,
             });
-            if self.current.as_ref().map(|thread| &thread.id) == thread
-                && self.before.is_none()
-                && history_at_bottom(&self.history_scroll)
-            {
-                self.history_scroll.scroll_to_bottom();
+            if self.current.as_ref().map(|current| &current.id) == thread {
+                self.history_content_changed.set(true);
             }
         } else if thread.is_none() {
             self.error = Some(message);
@@ -1260,20 +1261,6 @@ impl Desktop {
                 }
                 result => result?,
             };
-            if self.before.is_none()
-                && history_at_bottom(&self.history_scroll)
-                && (thread.history.messages.last().map(|m| &m.message.id)
-                    != old.history.messages.last().map(|m| &m.message.id)
-                    || thread.streaming_text != old.streaming_text
-                    || thread.activity != old.activity
-                    || thread
-                        .latest_run
-                        .as_ref()
-                        .and_then(|run| run.error.as_ref())
-                        != old.latest_run.as_ref().and_then(|run| run.error.as_ref()))
-            {
-                self.history_scroll.scroll_to_bottom();
-            }
             if self.command_log.as_ref().is_some_and(|log| {
                 !thread
                     .activity
@@ -1298,6 +1285,7 @@ impl Desktop {
             self.checkout_unavailable = self.checkout_unavailable_for(&thread.id);
             let previous_sequence = old.history.sequence;
             self.current = Some(thread);
+            self.history_content_changed.set(true);
             self.watch_context_usage(cx);
             self.refresh_traces(Some(previous_sequence));
         }

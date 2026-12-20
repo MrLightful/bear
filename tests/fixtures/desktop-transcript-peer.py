@@ -44,6 +44,18 @@ for line in sys.stdin:
     emit(id=frame["id"], result=result)
     if method != "turn/start":
         continue
+    if os.environ.get("HUGGLER_SCROLL_FIXTURE") == "1":
+        paragraphs = ["\n\n".join(f"Streaming paragraph {i}." for i in range(20)),
+                      "\n\nStill streaming." * 6]
+        for delta in paragraphs:
+            emit(method="item/agentMessage/delta", params={
+                "threadId": session, "turnId": turn, "itemId": "reply", "delta": delta,
+            })
+            time.sleep(3)
+        complete("reply", "agentMessage", phase="final_answer",
+                 text="".join(paragraphs) + "\n\nThe response is complete." * 6)
+        emit(method="turn/completed", params={"threadId": session, "turn": {"id": turn, "status": "completed"}})
+        continue
     if os.environ.get("HUGGLER_BACKGROUND_FIXTURE") == "1":
         child = "background-child"
         child_turn = "background-review"
