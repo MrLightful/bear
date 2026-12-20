@@ -10,6 +10,22 @@
 
 * Document how contributors should title pull requests and squash commits so Release Please can generate release notes. ([#105](https://github.com/MrLightful/bear/pull/105))
 
+## [0.5.0](https://github.com/MrLightful/bear/compare/v0.4.0...v0.5.0) (2026-12-20)
+
+
+### Features
+
+* **background:** prioritize active tasks in the panel ([#123](https://github.com/MrLightful/bear/issues/123)) ([edc7956](https://github.com/MrLightful/bear/commit/edc7956ff710cd53e8173aa82a026f18efdf4655))
+* **composer:** show context usage before MCP ([#126](https://github.com/MrLightful/bear/issues/126)) ([e2bc5e9](https://github.com/MrLightful/bear/commit/e2bc5e9beae434d2c7866cd7b010d4fa16d3eaed))
+
+
+### Bug Fixes
+
+* **conversation:** close workspace terminals on archive ([#124](https://github.com/MrLightful/bear/issues/124)) ([1e391cb](https://github.com/MrLightful/bear/commit/1e391cb91821ffb8d346f3dca78552535d354376))
+* **conversation:** preserve scroll position while streaming ([#128](https://github.com/MrLightful/bear/issues/128)) ([4ae6fc9](https://github.com/MrLightful/bear/commit/4ae6fc92d9fcc621729720122bb4f9c2166ef8e0))
+* **mcp:** make cross-project repositories discoverable ([#127](https://github.com/MrLightful/bear/issues/127)) ([f6113ee](https://github.com/MrLightful/bear/commit/f6113ee1a7fdab3f8db4c883ca943ec98136a6f1))
+* **updates:** install macOS updates in place ([#121](https://github.com/MrLightful/bear/issues/121)) ([bcf148f](https://github.com/MrLightful/bear/commit/bcf148fe580c84942e3f1b11a31d30c44de58897))
+
 ## [0.4.0](https://github.com/MrLightful/bear/compare/v0.3.0...v0.4.0) (2026-12-15)
 
 
